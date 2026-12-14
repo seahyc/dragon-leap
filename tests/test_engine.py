@@ -59,7 +59,7 @@ def test_mcp_tools():
                        env=env, capture_output=True, text=True, timeout=30)
     resp = [json.loads(l) for l in r.stdout.splitlines()]
     assert [x["id"] for x in resp] == [1, 2, 3]
-    assert {t["name"] for t in resp[1]["result"]["tools"]} == {"status", "doctor", "on", "off", "routes", "route_rule", "route_propose"}
+    assert {t["name"] for t in resp[1]["result"]["tools"]} == {"status", "doctor", "on", "warp", "off", "routes", "route_rule", "route_propose"}
     assert "health" in resp[2]["result"]["content"][0]["text"]
 
 
@@ -145,6 +145,30 @@ def test_short_exit_names():
     assert cli.resolve_exit("home", ["de-home", "de-office"]) == "de-home"
     assert cli.resolve_exit("none", ["de-home"]) == "none"
 
+def test_status_line_shows_exit_road_and_warp():
+    info = {"selection": {"exit": "de-home", "road": "oracle", "warp": True}, "vias": {"warp": "de-home-oracle"}}
+    s = core.combine({"warp": "Connected"}, {}, info)
+    assert cli.line(s) == "DE Home by oracle, WARP on top (app) · working", cli.line(s)
+    s = core.combine({"de-office": "Connected"}, {}, {"selection": {"exit": "de-office", "road": "direct", "warp": False}})
+    assert cli.line(s) == "DE Office (app) · working", cli.line(s)
+
+
+def test_select_refuses_unknown_exits_and_roads_before_asking_the_app():
+    sent = []
+    run, status = core._run, core.app_status
+    core._run = lambda cmd, timeout=10: sent.append(cmd) or (0, "")
+    core.app_status = lambda: {"roads": {"de-home": ["direct", "oracle"], "de-office": ["direct"]},
+                               "selection": {"exit": "de-office", "road": "direct", "warp": False}}
+    try:
+        for kw in ({"exit": "de-nowhere"}, {"road": "oracle"}, {"exit": "de-office", "road": "oracle"}):
+            try:
+                core.select(**kw)
+                raise AssertionError(f"accepted {kw}")
+            except ValueError:
+                pass
+    finally:
+        core._run, core.app_status = run, status
+    assert sent == []
 
 if __name__ == "__main__":
     failed = 0

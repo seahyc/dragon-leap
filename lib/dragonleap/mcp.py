@@ -15,8 +15,11 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "doctor", "description": "Slow, thorough check (10-20 s): DNS, TLS to AI API hosts, an upload, packet size, conflicts with other VPNs/Tailscale; ends with a verdict and a fix. Use before blaming the network.",
      "inputSchema": {"type": "object", "properties": {"deep": {"type": "boolean", "description": "also a 1.5 MB upload (skipped on metered networks)"}}}},
-    {"name": "on", "description": "Go out through an exit (e.g. home, office). Interrupts in-flight connections on this Mac, including other agents' requests: only when asked.",
-     "inputSchema": {"type": "object", "required": ["exit"], "properties": {"exit": {"type": "string"}}}},
+    {"name": "on", "description": "Go out through an exit (e.g. home, office), optionally by a road (direct, or a relay such as oracle) and with WARP on top (Cloudflare WARP carried inside the exit). Left out: the road last used with that exit, WARP as it is. Interrupts in-flight connections on this Mac, including other agents' requests: only when asked.",
+     "inputSchema": {"type": "object", "required": ["exit"], "properties": {
+         "exit": {"type": "string"}, "road": {"type": "string"}, "warp": {"type": "boolean"}}}},
+    {"name": "warp", "description": "WARP on or off on top of the current exit (sites see Cloudflare's address instead of the exit's). Reconnects once: only when asked.",
+     "inputSchema": {"type": "object", "required": ["on"], "properties": {"on": {"type": "boolean"}}}},
     {"name": "off", "description": "Direct connection (no exit). Stays off until someone picks an exit.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "routes", "description": "What skips the exit and why: rules, proposals waiting for the user, and measured direct-vs-exit TCP connect times per network (ASN) on the network the Mac is on now. Instant. Use it to judge which destinations would be faster direct.",
@@ -37,7 +40,11 @@ def call(name, args):
         from . import probes
         return probes.diagnose(deep=bool(args.get("deep")))
     if name == "on":
-        return core.set_exit(args["exit"])
+        if args.get("road") is None and args.get("warp") is None and args["exit"] not in core.roads():
+            return core.set_exit(args["exit"])
+        return core.select(args["exit"], args.get("road"), args.get("warp"))
+    if name == "warp":
+        return core.select(warp=bool(args["on"]))
     if name == "off":
         return core.set_exit("none")
     if name == "routes":

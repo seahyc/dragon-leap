@@ -81,6 +81,7 @@ def combine(app, sites=None, app_info=None):
             "detail": "" if st == "Connected" else f"{name}: {st.lower()}",
             "latency_ms": app_info.get("latency_ms"),
             "via": (app_info.get("vias") or {}).get(name),
+            **({"selection": app_info["selection"]} if "selection" in app_info else {}),
             "path_ms": (app_info.get("path_ms") or {}).get(name),
             **{k: app_info[k] for k in ("mtu", "mtu_manual", "mtu_checked_epoch", "mtu_next", "loss_pct", "upload_kbps", "upload_ok") if k in app_info},
             "sites": site_state, "updated_epoch": app_info.get("updated_epoch", 0)}
@@ -170,3 +171,44 @@ def physical_gateway():
 def network():
     gw, ifc = physical_gateway()
     return {"gateway": gw, "interface": ifc, "metered": gw in METERED_GATEWAYS}
+
+
+def selection():
+    """{"exit", "road", "warp"} as the app last reported it."""
+    return app_status().get("selection") or {"exit": "none", "road": "direct", "warp": False}
+
+
+def roads():
+    """{exit: [roads]}: "direct" plus each relay copy ("oracle" for de-home-oracle)."""
+    return app_status().get("roads") or {}
+
+
+def select(exit=None, road=None, warp=None):
+    """Change any of exit, road and WARP (None = leave it). One reconnect; returns the new status."""
+    q = {}
+    have = roads()
+    if exit is not None:
+        if exit != "none" and have and exit not in have:
+            raise ValueError(f"unknown exit: {exit} (have: {' '.join(sorted(have))})")
+        q["exit"] = exit
+    target = exit if exit is not None else selection().get("exit")
+    if road is not None:
+        if target in (None, "none"):
+            raise ValueError("pick an exit first; a road leads to an exit")
+        if have and road not in have.get(target, ["direct"]):
+            raise ValueError(f"no road {road} to {target} (have: {' '.join(have.get(target, ['direct']))})")
+        q["road"] = road
+    if warp is not None:
+        q["warp"] = "1" if warp else "0"
+    _run(["open", "-g", "dragonleap://select?" + urlencode(q)], timeout=10)
+
+    def done():
+        sel = app_status().get("selection") or {}
+        ok = all(sel.get(k) == v for k, v in (("exit", exit), ("road", road)) if v is not None)
+        if warp is not None:
+            ok = ok and bool(sel.get("warp")) == warp
+        st = app_exits()
+        on = sel.get("exit") != "none" or sel.get("warp")
+        return ok and (any(v == "Connected" for v in st.values()) if on else True)
+    _wait(done, 15)
+    return status()

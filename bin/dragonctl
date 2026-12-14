@@ -1,7 +1,9 @@
 #!/bin/bash
 # dragonctl: choose this Mac's internet exit. The menu bar app and agents use it too.
 #   dragonctl status [--json]   what's applied right now, in one line (instant)
-#   dragonctl on <exit>         go out through that exit (e.g. home, office, home)
+#   dragonctl on <exit> [--road oracle|direct] [--warp on|off]   go out through that exit (e.g. home, office)
+#   dragonctl road [<road>]     how packets reach the exit: direct, or a relay such as oracle
+#   dragonctl warp [on|off]     Cloudflare WARP on top of the exit (sites see Cloudflare, not the exit)
 #   dragonctl off               direct connection; stays off until you pick an exit
 #   dragonctl list              exits
 #   dragonctl doctor [--json]   slow, thorough check: DNS, AI API hosts, upload, packet size, verdict
@@ -25,7 +27,7 @@ export PYTHONDONTWRITEBYTECODE=1
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 
 case "${1:-}" in
-  status|on|off|list|routes|rule|propose|answer|sample|add|remove|via|endpoint6) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli "$@" ;;
+  status|on|off|road|warp|list|routes|rule|propose|answer|sample|add|remove|via|endpoint6) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli "$@" ;;
   doctor) shift; PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli doctor "$@" ;;
   ip) curl -s -m 10 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc)=' | paste -sd' ' - ;;
   version)
@@ -37,5 +39,5 @@ case "${1:-}" in
     echo "$where" ;;
   update) open -g "dragonleap://update" && echo "checking for an update; it installs when the tunnel is quiet" ;;
   mcp) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.mcp ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

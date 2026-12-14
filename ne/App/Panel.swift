@@ -1,5 +1,6 @@
-// The menu bar panel: a switch for on/off, the exits as rows with health, and a card that asks
-// (never acts) when the current exit stops working. Modelled on the macOS Wi-Fi menu.
+// The menu bar panel: a switch for on/off, then three separate choices (Selection.swift): the exit
+// (where traffic comes out), the road (straight, or by a relay), and WARP (a layer carried inside the
+// exit). A card asks (never acts) when the current exit stops working. Modelled on the macOS Wi-Fi menu.
 import SwiftUI
 
 /// Lucky red and imperial gold, not system blue.
@@ -22,6 +23,7 @@ final class PanelModel: ObservableObject {
     var approve: (String) -> Void = { _ in }
     var dismiss: (String) -> Void = { _ in }
     var choose: (String?) -> Void = { _ in }
+    var select: (Selection) -> Void = { _ in }
     var addExit: () -> Void = {}
     var quit: () -> Void = {}
     @Published var busy = false
@@ -30,6 +32,7 @@ final class PanelModel: ObservableObject {
     /// Snapshot only (Snapshot.swift): draw a state without changing the engine or the advisor.
     var healthOverride: String?
     var proposalOverride: Proposal?
+    var selectionOverride: Selection?
     /// Snapshot only: AppKit controls draw grey offscreen, so draw lookalikes instead.
     var snapshotting = false
     var health: String { healthOverride ?? engine.health }
@@ -46,13 +49,55 @@ final class PanelModel: ObservableObject {
     }
 
     var isOn: Bool { engine.choice != "none" }
-    var current: String? { isOn ? engine.choice : nil }
+    /// The exit, road and WARP as the panel shows them.
+    var sel: Selection { selectionOverride ?? engine.selection }
+    /// The exit row that is lit (a destination, never a relay copy or WARP).
+    var current: String? { isOn ? sel.exit : nil }
+    /// The configuration that runs: what health, packets and quality belong to.
+    var running: String { engine.choice }
+    /// Every road any exit has, so the road control keeps its shape when an exit lacks one.
+    var allRoads: [String] {
+        var out: [String] = []
+        for e in engine.destinations { for r in engine.roads(e) where !out.contains(r) { out.append(r) } }
+        return out
+    }
+    var hasWarp: Bool { Routes.layer(engine.exits) != nil }
 
     /// The exit to suggest when the current one fails: the one that worked most recently.
     var suggestion: String? {
-        guard isOn, health == "trouble", dismissed != engine.choice else { return nil }
-        return engine.exits.filter { $0 != engine.choice }
-            .max { (engine.lastWorked($0) ?? .distantPast) < (engine.lastWorked($1) ?? .distantPast) }
+        guard isOn, health == "trouble", let now = sel.exit, dismissed != now else { return nil }
+        return engine.destinations.filter { $0 != now }
+            .max { (worked($0) ?? .distantPast) < (worked($1) ?? .distantPast) }
+    }
+
+    /// When this exit last worked by any road.
+    func worked(_ exit: String) -> Date? {
+        engine.roads(exit).compactMap { engine.lastWorked(Routes.manager(exit: exit, road: $0, exits: engine.exits)) }.max()
+    }
+
+    /// Pick another exit: its last road, WARP as it is.
+    func pick(_ exit: String) {
+        select(Selection(exit: exit, road: Routes.road(for: exit, remembered: engine.rememberedRoads, exits: engine.exits), warp: sel.warp))
+    }
+    func pick(road: String) { var s = sel; s.road = road; select(s) }
+    func pick(warp: Bool) { var s = sel; s.warp = warp; select(s) }
+
+    /// The journey, station by station: 此地 → 甲骨文 → 家 → WARP → 网站.
+    var stations: [(name: String, lit: Bool)] {
+        Routes.stations(sel).map { st -> (name: String, lit: Bool) in
+            if st == "here" { return ("此地", false) }
+            if st == "site" { return ("网站", false) }
+            if st == "warp" { return ("WARP", false) }
+            if st.hasPrefix("road:") { return (roadName(String(st.dropFirst(5))), false) }
+            return (short(String(st.dropFirst(5))), true)
+        }
+    }
+    /// "de-home" -> "家": the last word, for the journey line.
+    func short(_ exit: String) -> String { label(exit).split(separator: "·").last.map(String.init) ?? label(exit) }
+    /// What it is now, in a few words: "德国·家（经甲骨文），罩 WARP".
+    var place: String {
+        guard let e = sel.exit else { return sel.warp ? "WARP" : "" }
+        return label(e) + (sel.road == Selection.direct ? "" : "（经\(roadName(sel.road))）") + (sel.warp ? "，罩 WARP" : "")
     }
 
     /// The exit the switch turns on: the last one used, else the first.
@@ -62,13 +107,13 @@ final class PanelModel: ObservableObject {
     }
 
     var headline: String {
-        if busy, let c = current { return "正在飞往\(label(c))…" }
+        if busy, isOn { return "正在飞往\(place)…" }
         switch (isOn, health) {
         case (_, "offline"): return "没网，龙飞不起来"
         case (false, _): return "龙在打盹"
-        case (true, "working"): return "经\(label(engine.choice))，腾云驾雾"
-        case (true, "connecting"): return "正在飞往\(label(engine.choice))…"
-        default: return "\(label(engine.choice))的门关了"
+        case (true, "working"): return "经\(sel.exit.map(label) ?? place)，腾云驾雾"   // the road and WARP are on the journey line
+        case (true, "connecting"): return "正在飞往\(place)…"
+        default: return "\(place)的门关了"
         }
     }
 
@@ -84,8 +129,8 @@ final class PanelModel: ObservableObject {
             if let q = quality, q.lossPct >= 5 {
                 return "能用，但这条路丢包 \(q.lossPct)%：大文件上传会慢。" + (q.uploadKBps.map { "上传约 \($0) KB/s。" } ?? "")
             }
-            if let road = engine.pathMs[engine.choice], road >= 250 {
-                return "能用，但今天路慢：光到\(label(engine.choice))就要 \(road) 毫秒，不怪隧道。"
+            if let road = engine.pathMs[carrier], road >= 250 {
+                return "能用，但今天路慢：光到\(label(carrier))就要 \(road) 毫秒，不怪隧道。"
             }
             let local = engine.localCountry == nil ? "" : " · 本地网站直连"
             return (engine.latencyMs.map { "正常 · \($0) 毫秒" } ?? "正常") + local
@@ -102,12 +147,15 @@ final class PanelModel: ObservableObject {
         case (_, "offline"): return ("望穿秋水", "等网中")
         case (false, _): return ("养精蓄锐", "歇会儿，待会儿再飞")
         case (true, "working"):
-            if let road = engine.pathMs[engine.choice], road >= 250 { return ("好事多磨", "路慢，多担待") }
+            if let road = engine.pathMs[carrier], road >= 250 { return ("好事多磨", "路慢，多担待") }
             return ("一路顺风", "一路畅通")
         case (true, "connecting"): return ("蓄势待发", "准备起飞")
         default: return ("塞翁失马", "换条路也许更好，你决定")
         }
     }
+
+    /// The configuration packets leave this Mac in: the exit by its road (WARP rides inside it).
+    var carrier: String { sel.exit.map { Routes.manager(exit: $0, road: sel.road, exits: engine.exits) } ?? running }
 
     func rowDetail(_ name: String) -> String {
         if name == current {
@@ -117,10 +165,12 @@ final class PanelModel: ObservableObject {
                 var first = engine.latencyMs.map { "已连接 · \($0) 毫秒" } ?? "已连接"
                 if engine.family[name] == "IPv6" { first += " · IPv6" }
                 var more: [String] = []
-                if let q = quality { more.append("丢包 \(q.lossPct)%") }
-                if let m = engine.manager(name) {
+                if let q = quality {
+                    more.append("丢包 \(q.lossPct)%" + (q.uploadKBps.map { " · 上传 \($0) KB/s" } ?? ""))
+                }
+                if let m = engine.manager(running) {
                     var pk = "包 \(engine.mtu(m)) 字节"
-                    if let f = engine.packets.fit(exit: name, network: engine.packetNetwork) {
+                    if let f = engine.packets.fit(exit: running, network: engine.packetNetwork) {
                         if f.mtu > engine.mtu(m) { pk += "（可放至 \(f.mtu)）" }
                         pk += "，" + ago(Date(timeIntervalSince1970: f.checked ?? f.measured)) + "测"
                     }
@@ -131,16 +181,17 @@ final class PanelModel: ObservableObject {
             default: return engine.detail.isEmpty ? "没有回应" : sentence(engine.detail)
             }
         }
-        let road = engine.pathMs[name].map { " · 距离 \($0) 毫秒" } ?? ""
-        guard let t = engine.lastWorked(name) else { return "还没试过" + road }
+        let best = engine.roads(name).compactMap { engine.pathMs[Routes.manager(exit: name, road: $0, exits: engine.exits)] }.min()
+        let road = best.map { " · 距离 \($0) 毫秒" } ?? ""
+        guard let t = worked(name) else { return "还没试过" + road }
         return "上次可用：" + ago(t) + road
     }
 
     /// The current exit's loss and upload on this network (PacketSize), if measured.
-    var quality: PacketSize.Quality? { engine.packets.quality(exit: engine.choice, network: engine.packetNetwork) }
+    var quality: PacketSize.Quality? { engine.packets.quality(exit: engine.routeKey(running), network: engine.packetNetwork) }
 
     func rowHealth(_ name: String) -> Color {
-        guard name == current else { return engine.lastWorked(name) == nil ? .gray : Theme.jade.opacity(0.55) }
+        guard name == current else { return worked(name) == nil ? .gray : Theme.jade.opacity(0.55) }
         switch health {
         case "working": return Theme.jade
         case "connecting": return Theme.gold
@@ -165,12 +216,17 @@ struct PanelView: View {
             if !m.installer.problem.isEmpty { banner(m.installer.problem) }
             if let other = m.suggestion { suggestionCard(other) }
             else if let p = m.proposalOverride ?? m.advisor.proposal { routeCard(p) }
+            if m.isOn, m.sel.exit != nil { journey }
             Divider().padding(.vertical, 6)
             if m.engine.exits.isEmpty {
                 emptyState
             } else {
-                Text("出口").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.bottom, 2)
-                ForEach(m.engine.exits, id: \.self) { name in exitRow(name) }
+                section("出口", "从哪儿出去")
+                ForEach(m.engine.destinations, id: \.self) { name in exitRow(name) }
+                if m.isOn, m.sel.exit != nil {
+                    if m.allRoads.count > 1 { roadControl }
+                    if m.hasWarp { warpControl }
+                }
             }
             HStack(spacing: 6) {
                 Cloud().stroke(Theme.ink.opacity(0.85), style: StrokeStyle(lineWidth: 1, lineCap: .round))
@@ -212,6 +268,95 @@ struct PanelView: View {
         .padding(.horizontal, 4).padding(.top, 2)
     }
 
+    private func section(_ title: String, _ hint: String) -> some View {
+        HStack(spacing: 5) {
+            Text(title).font(.system(size: 11, weight: .semibold, design: .serif)).foregroundStyle(Theme.ink)
+            Text(hint).font(.system(size: 10.5)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 6).padding(.bottom, 2)
+    }
+
+    /// 驿路: the stations the packets pass, the exit in red. Wraps rather than cut anything.
+    private var journey: some View {
+        FlowRow(spacing: 3) {
+            ForEach(Array(m.stations.enumerated()), id: \.offset) { i, st in
+                HStack(spacing: 3) {
+                    if i > 0 { Text("→").font(.system(size: 10)).foregroundStyle(.tertiary) }
+                    Text(st.name).font(.system(size: 10.5, weight: st.lit ? .semibold : .regular))
+                        .padding(.horizontal, 6).padding(.vertical, 1.5)
+                        .foregroundStyle(st.lit ? Theme.ink : .secondary)
+                        .background(Capsule().fill(st.lit ? Theme.red.opacity(0.16) : Color.secondary.opacity(0.12)))
+                }
+            }
+        }
+        .padding(.horizontal, 4).padding(.top, 7)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("路线：" + m.stations.map(\.name).joined(separator: "，"))
+    }
+
+    /// 路: straight or by a relay. A road this exit doesn't have stays in place, greyed, with why.
+    private var roadControl: some View {
+        let exit = m.sel.exit ?? ""
+        let have = m.engine.roads(exit)
+        return VStack(alignment: .leading, spacing: 3) {
+            section("路", "怎么到\(m.short(exit))")
+            HStack(spacing: 2) {
+                ForEach(m.allRoads, id: \.self) { road in
+                    let ok = have.contains(road), on = road == m.sel.road
+                    let ms = ok ? m.engine.pathMs[Routes.manager(exit: exit, road: road, exits: m.engine.exits)] : nil
+                    Button { if ok && !on { m.pick(road: road) } } label: {
+                        VStack(spacing: 0) {
+                            Text(road == Selection.direct ? "直达" : "经\(roadName(road))")
+                                .font(.system(size: 11.5, weight: on ? .semibold : .regular))
+                            if let note = ok ? ms.map({ "距离 \($0) 毫秒" }) : "\(m.short(exit))没有这条路" {
+                                Text(note).font(.system(size: 9.5)).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.center)
+                            }
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 3.5)
+                        .foregroundStyle(ok ? .primary : .tertiary)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color(nsColor: .controlColor) : .clear)
+                            .shadow(color: .black.opacity(on ? 0.18 : 0), radius: 0.8, y: 0.5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? Theme.ink.opacity(0.5) : .clear, lineWidth: 0.8))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ok || m.busy)
+                    .help(ok ? (road == Selection.direct ? "直接连到\(m.short(exit))" : "先到\(roadName(road))，再转到\(m.short(exit))：同一把钥匙，换条路") : "\(label(exit))没有经\(roadName(road))的路")
+                }
+            }
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.13)))
+            .padding(.horizontal, 4)
+        }
+        .padding(.top, 8)
+    }
+
+    /// WARP 外罩: Cloudflare's WARP carried inside the chosen exit (one tunnel stack the app builds).
+    private var warpControl: some View {
+        let exit = m.sel.exit.map(m.short) ?? "出口"
+        return HStack(alignment: .center, spacing: 9) {
+            Text("罩").font(.system(size: 11, weight: .bold, design: .serif))
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(m.sel.warp ? Theme.gold.opacity(0.85) : Color.secondary.opacity(0.18)))
+                .foregroundStyle(m.sel.warp ? Theme.red : .primary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("WARP 外罩").font(.system(size: 13, weight: m.sel.warp ? .semibold : .regular))
+                Text(m.sel.warp ? "网站看到的是 Cloudflare，不是\(exit)的地址。经\(exit)再进 WARP，会慢一点。"
+                                : "打开后网站看到 Cloudflare 的地址，不是\(exit)的。")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if m.snapshotting { SnapSwitch(on: m.sel.warp) } else {
+                Toggle("", isOn: Binding(get: { m.sel.warp }, set: { m.pick(warp: $0) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.mini).tint(Theme.red)
+                    .disabled(m.busy)
+            }
+        }
+        .padding(.horizontal, 6).padding(.top, 8)
+        .help("WARP 不是另一个出口：它套在\(exit)里面走，一条隧道里再包一层，由龙统一管理。")
+    }
+
     private func banner(_ text: String) -> some View {
         Text(text).font(.system(size: 11.5)).padding(8).frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.15)))
@@ -220,13 +365,13 @@ struct PanelView: View {
 
     private func suggestionCard(_ other: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(label(m.engine.choice))没有回应").font(.system(size: 12, weight: .semibold))
-            Text(m.engine.lastWorked(other).map { "\(label(other))上次可用是\(m.ago($0))。你来决定。" }
+            Text("\(m.place)没有回应").font(.system(size: 12, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+            Text(m.worked(other).map { "\(label(other))上次可用是\(m.ago($0))。你来决定。" }
                  ?? "\(label(other))在这儿还没试过。你来决定。")
                 .font(.system(size: 11.5)).foregroundStyle(.secondary)
             HStack(spacing: 6) {
-                Button("飞往\(label(other))") { m.choose(other) }.panelButton(true, snapshot: m.snapshotting)
-                Button("原地不动") { m.dismissed = m.engine.choice }.panelButton(false, snapshot: m.snapshotting)
+                Button("飞往\(label(other))") { m.pick(other) }.panelButton(true, snapshot: m.snapshotting)
+                Button("原地不动") { m.dismissed = m.sel.exit }.panelButton(false, snapshot: m.snapshotting)
             }
         }
         .padding(9).frame(maxWidth: .infinity, alignment: .leading)
@@ -252,7 +397,7 @@ struct PanelView: View {
 
     private func exitRow(_ name: String) -> some View {
         let isCurrent = name == m.current
-        return Button { if !isCurrent { m.choose(name) } } label: {
+        return Button { if !isCurrent { m.pick(name) } } label: {
             HStack(spacing: 9) {
                 Text("龙").font(.system(size: 11, weight: .bold, design: .serif))
                     .frame(width: 24, height: 24)
@@ -260,7 +405,7 @@ struct PanelView: View {
                     .foregroundStyle(isCurrent ? Theme.gold : .primary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(label(name) + (m.engine.via(name).map { "（经\(label($0))）" } ?? ""))
-                        .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
+                        .font(.system(size: 13, weight: isCurrent ? .semibold : .regular)).fixedSize(horizontal: false, vertical: true)
                     Text(m.rowDetail(name)).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -292,6 +437,40 @@ struct PanelView: View {
                 .help("退出菜单。隧道会继续运行；要断开请先关掉开关。")
         }
         .padding(.horizontal, 6)
+    }
+}
+
+/// Lays children left to right and wraps to the next line instead of truncating.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 4
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(proposal.width ?? .infinity, subviews)
+        return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0,
+                      height: rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0)))
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = b.minY
+        for row in arrange(b.width, subviews) {
+            var x = b.minX
+            for i in row.items {
+                let s = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - s.height) / 2), proposal: .unspecified)
+                x += s.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> [(items: [Int], width: CGFloat, height: CGFloat)] {
+        var rows: [(items: [Int], width: CGFloat, height: CGFloat)] = []
+        var cur: (items: [Int], width: CGFloat, height: CGFloat) = ([], 0, 0)
+        for (i, v) in subviews.enumerated() {
+            let s = v.sizeThatFits(.unspecified)
+            let w = cur.items.isEmpty ? s.width : cur.width + spacing + s.width
+            if w > width, !cur.items.isEmpty { rows.append(cur); cur = ([i], s.width, s.height) }
+            else { cur.items.append(i); cur.width = w; cur.height = max(cur.height, s.height) }
+        }
+        if !cur.items.isEmpty { rows.append(cur) }
+        return rows
     }
 }
 

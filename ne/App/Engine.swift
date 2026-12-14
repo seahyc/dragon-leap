@@ -110,6 +110,9 @@ final class Engine {
 
     // MARK: a tunnel inside a tunnel
 
+    /// The key for this exit's loss and upload: the exit plus what it goes through.
+    func routeKey(_ exit: String) -> String { PacketPolicy.routeKey(exit: exit, via: via(exit)) }
+
     /// Which exit each exit goes through ("de-home" -> "de-office"); absent = straight to it.
     var vias: [String: String] { defaults.dictionary(forKey: "via") as? [String: String] ?? [:] }
     func via(_ exit: String) -> String? { vias[exit] }
@@ -128,6 +131,35 @@ final class Engine {
         Self.log("\(exit): now goes \(through.map { "through \($0)" } ?? "straight")")
         if choice == exit { restartExit() } else { refresh() }
         return nil
+    }
+
+    // MARK: exit, road and WARP (ne/App/Selection.swift)
+
+    /// The three choices the panel shows, read from what runs.
+    var selection: Selection { Routes.decompose(choice: choice, vias: vias, exits: exits) }
+    var destinations: [String] { Routes.destinations(exits) }
+    func roads(_ exit: String) -> [String] { Routes.roads(exit, exits: exits) }
+    /// The road last used with each exit, so going back to home goes back by the road it used.
+    var rememberedRoads: [String: String] { defaults.dictionary(forKey: "road") as? [String: String] ?? [:] }
+
+    /// Apply three choices: one configuration to run, and (with WARP) what WARP goes through. Reconnects once.
+    func select(_ sel: Selection, completion: @escaping (Error?) -> Void) {
+        let (want, carrier) = Routes.compose(sel, exits: exits)
+        if let exit = sel.exit {
+            var r = rememberedRoads; r[exit] = sel.road; defaults.set(r, forKey: "road")
+        }
+        if let carrier, let layer = Routes.layer(exits), via(layer) != carrier {
+            var all = vias; all[layer] = nil
+            if let why = Chain.refusal(exit: layer, through: carrier, exits: exits, vias: all) {
+                return completion(EngineError.via(why))
+            }
+            all[layer] = carrier
+            defaults.set(all, forKey: "via")
+            Self.log("\(layer): now goes through \(carrier)")
+            if choice == want { restartExit(); return completion(nil) }
+        }
+        guard choice != want else { refresh(); return completion(nil) }
+        choose(want == "none" ? nil : want, completion: completion)
     }
 
     // MARK: choice
@@ -362,14 +394,15 @@ final class Engine {
     /// Every tick while the exit works: measure when PacketPolicy says so, shrink at once if the size
     /// is too big, and use a bigger size only when the tunnel is quiet (PacketPolicy.growNow).
     private func probePackets(_ m: NETunnelProviderManager, _ name: String) {
-        guard via(name) == nil else { return }   // wrapped: the size follows from the outer tunnel
+        // Wrapped in another tunnel: its size follows from the outer one, so measure only loss and upload.
+        let wrapped = via(name) != nil
         guard let since = m.connection.connectedDate?.timeIntervalSince1970 else { return }
         let now = Date().timeIntervalSince1970
         let current = mtu(m)
         let manual = manualMTU(m)
         let metered = PacketPolicy.metered(gateway: Self.physicalInterface().flatMap(Advisor.gateway))
         // a bigger size was measured earlier: reconnect for it once the tunnel is quiet
-        if !manual, now - (grewAt[name] ?? 0) > 1800,
+        if !wrapped, !manual, now - (grewAt[name] ?? 0) > 1800,
            PacketPolicy.growNow(current: current, target: packets.mtu(exit: name, network: packetNetwork),
                                 connectedFor: now - since, quiet: tunnelQuiet) {
             let target = packets.mtu(exit: name, network: packetNetwork) ?? current
@@ -382,8 +415,14 @@ final class Engine {
                                    networkChanged: false, metered: metered)
         guard due != .none, !manual || due == .full else { return }
         checkAt[name] = now
-        packets.measure(exit: name, current: current, endpoint: endpointHost(m), light: due == .light,
-                        knownNetwork: packetNetwork) { [weak self] outcome, network, full in
+        let route = routeKey(name)
+        packets.measure(exit: name, route: route, sizes: !wrapped, current: current, endpoint: endpointHost(m), light: due == .light,
+                        knownNetwork: packetNetwork,
+                        still: { [weak self, weak m] in
+                            guard let self, let m else { return false }
+                            return PacketPolicy.sameConnection(start: (route, since),
+                                                               end: (self.routeKey(self.active), m.connection.connectedDate?.timeIntervalSince1970))
+                        }) { [weak self] outcome, network, full in
             guard let self else { return }
             if let network, network != self.packetNetwork { self.packetNetwork = network }
             if full { self.fullAt[name] = now }
@@ -737,7 +776,7 @@ final class Engine {
                 out["mtu_checked_epoch"] = Int(f.checked ?? f.measured)
                 if f.mtu != mtu(m) { out["mtu_next"] = f.mtu }
             }
-            if let q = packets.quality(exit: exit, network: packetNetwork) {
+            if let q = packets.quality(exit: routeKey(exit), network: packetNetwork) {
                 out["loss_pct"] = q.lossPct
                 if let u = q.uploadKBps { out["upload_kbps"] = u; out["upload_ok"] = q.uploadOK ?? false }
             }
@@ -745,6 +784,9 @@ final class Engine {
         if let site { out["site"] = site }
         if let outer = via(exit) { out["via"] = outer }
         out["vias"] = vias
+        let sel = selection
+        out["selection"] = ["exit": sel.exit ?? "none", "road": sel.road, "warp": sel.warp] as [String: Any]
+        out["roads"] = Dictionary(uniqueKeysWithValues: destinations.map { ($0, roads($0)) })
         out["exits"] = exits
         out["keep_home_link"] = keepHomeLink
         guard let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) else { return }

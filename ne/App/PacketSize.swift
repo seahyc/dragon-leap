@@ -35,6 +35,7 @@ final class PacketSize {
         var uploadKBps: Int?        // from the last 1.5 MB upload
         var uploadOK: Bool?
         var uploadAt: Double?
+        var lossAtUpload: Int?      // loss when that upload ran: a big change means measure again
         var measured: Double
     }
     struct State: Codable {
@@ -79,6 +80,7 @@ final class PacketSize {
         network.flatMap { state.fits["\($0)|\(exit)"] }
     }
 
+    /// `exit`: the route key (PacketPolicy.routeKey).
     func quality(exit: String, network: String?) -> Quality? {
         network.flatMap { state.quality["\($0)|\(exit)"] }
     }
@@ -88,7 +90,12 @@ final class PacketSize {
     /// Measure the tunnel that is up. `current`: its MTU now. `endpoint`: the exit's front door.
     /// `light`: the quick check, unless the Mac is on another network than `knownNetwork`, which
     /// always gets the full measurement. `done` gets the outcome, the network measured and whether it was the full measurement, on main.
-    func measure(exit: String, current: Int, endpoint: String?, light: Bool, knownNetwork: String?,
+    /// `route`: the key loss and upload go under (PacketPolicy.routeKey). `sizes`: also check the
+    /// packet size (not for a tunnel inside another, whose size follows from the outer one).
+    /// `still`: asked on main at the end; false (another exit, or the tunnel reconnected meanwhile)
+    /// throws the whole measurement away.
+    func measure(exit: String, route: String? = nil, sizes: Bool = true, current: Int, endpoint: String?, light: Bool,
+                 knownNetwork: String?, still: @escaping () -> Bool = { true },
                  done: @escaping (Outcome, String?, Bool) -> Void) {
         guard !probing else { return }
         probing = true
@@ -97,6 +104,7 @@ final class PacketSize {
             let ifname = Engine.physicalInterface()
             let metered = PacketPolicy.metered(gateway: ifname.flatMap(Advisor.gateway))
             let key = network.map { "\($0)|\(exit)" }
+            let qkey = network.map { "\($0)|\(route ?? exit)" }
             let old = key.flatMap { self.state.fits[$0] }
             let now = Date().timeIntervalSince1970
             let full = !light || network == nil || network != knownNetwork || old == nil
@@ -106,7 +114,7 @@ final class PacketSize {
             var q: Quality?
 
             // through the tunnel, at the size in use
-            let check = PacketPolicy.check(small: Self.replies(host, size: 600, interface: nil),
+            let check = !sizes ? PacketPolicy.Check.noAnswer : PacketPolicy.check(small: Self.replies(host, size: 600, interface: nil),
                                            full: Self.replies(host, size: current, interface: nil) || Self.replies(host, size: current, interface: nil))
             // the road: in full, always; in light, hourly and only if a bigger size might fit
             var road: Int? = full ? nil : old?.road
@@ -136,24 +144,27 @@ final class PacketSize {
                 if room >= current + PacketPolicy.growStep { outcome = .better(room) } else { outcome = .fine }
                 fit = Fit(mtu: max(room, current), road: road, measured: full ? now : (old?.measured ?? now), shrunk: nil, checked: now, roadAt: fit.roadAt)
             }
-            if full {
-                // loss and round trip, and a real upload once a day
-                let (loss, rtt) = Self.loss(host)
-                var nq = Quality(lossPct: loss, rttMs: rtt, measured: now)
-                let oq = key.flatMap { self.state.quality[$0] }
-                if !metered, (oq?.uploadAt ?? 0) < now - 86400 {
-                    let (ok, kbps) = Self.upload()
-                    nq.uploadOK = ok; nq.uploadKBps = kbps; nq.uploadAt = now
-                } else {
-                    nq.uploadOK = oq?.uploadOK; nq.uploadKBps = oq?.uploadKBps; nq.uploadAt = oq?.uploadAt
-                }
-                q = nq
+            // loss and round trip on every check (20 pings in full, 6 in light, blended), and the
+            // 1.5 MB upload when PacketPolicy.uploadDue says the last one is old or the road moved
+            let oq = qkey.flatMap { self.state.quality[$0] }
+            let (sample, rtt) = Self.loss(host, count: full ? 20 : 6)
+            let lossNow = full ? sample : PacketPolicy.blendLoss(old: oq?.lossPct, sample: sample)
+            var nq = Quality(lossPct: lossNow, rttMs: rtt ?? oq?.rttMs, uploadKBps: oq?.uploadKBps, uploadOK: oq?.uploadOK,
+                             uploadAt: oq?.uploadAt, lossAtUpload: oq?.lossAtUpload, measured: now)
+            if PacketPolicy.uploadDue(now: now, uploadAt: oq?.uploadAt, lossAtUpload: oq?.lossAtUpload, loss: lossNow, metered: metered) {
+                let (ok, kbps) = Self.upload()
+                nq.uploadOK = ok; nq.uploadKBps = kbps; nq.uploadAt = now; nq.lossAtUpload = lossNow
             }
+            q = nq
             DispatchQueue.main.async {
                 self.probing = false
+                guard still() else {
+                    Engine.log("\(route ?? exit) measurement thrown away: the exit changed or reconnected while it ran")
+                    return done(.unknown, network, false)
+                }
                 if let key {
-                    if case .unknown = outcome {} else { self.state.fits[key] = fit }
-                    if let q { self.state.quality[key] = q }
+                    if sizes { if case .unknown = outcome {} else { self.state.fits[key] = fit } }
+                    if let q, let qkey { self.state.quality[qkey] = q }
                     self.save()
                 }
                 Engine.log("\(exit) packet check (\(full ? "full" : "light")) on \(network ?? "?"): in use \(current), \(outcome)")
@@ -188,8 +199,8 @@ final class PacketSize {
     }
 
     /// Percentage of 20 pings lost, and the average round trip.
-    static func loss(_ host: String) -> (Int, Int?) {
-        let r = Engine.run("/sbin/ping", ["-c", "20", "-i", "0.2", "-t", "8", "-q", host])
+    static func loss(_ host: String, count: Int = 20) -> (Int, Int?) {
+        let r = Engine.run("/sbin/ping", ["-c", String(count), "-i", "0.2", "-t", "8", "-q", host])
         var loss = 100, rtt: Int?
         for line in r.split(separator: "\n") {
             if line.contains("packet loss"), let pct = line.split(separator: ",").first(where: { $0.contains("packet loss") }) {

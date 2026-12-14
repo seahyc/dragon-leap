@@ -71,4 +71,34 @@ enum PacketPolicy {
         guard let target, target >= current + growStep else { return false }
         return connectedFor >= 120 && quiet
     }
+
+    // MARK: loss and upload (per route: exit, road and anything it goes through)
+
+    /// The key loss and upload are kept under: the running exit plus what it goes through, so WARP
+    /// through the office and WARP through home don't share numbers. (A relay road is its own exit.)
+    static func routeKey(exit: String, via: String?) -> String { via.map { "\(exit)>\($0)" } ?? exit }
+
+    /// Fold a light check's loss into the stored figure: the latest sample counts half, so one
+    /// unlucky burst moves it but doesn't define it.
+    static func blendLoss(old: Int?, sample: Int) -> Int {
+        guard let old else { return sample }
+        return Int((Double(old) + Double(sample)) / 2)
+    }
+
+    /// Measure the 1.5 MB upload again? Daily; sooner when loss has moved by 10 points or more since
+    /// that upload (the road changed), at most every 10 minutes; never on a phone hotspot.
+    static func uploadDue(now: Double, uploadAt: Double?, lossAtUpload: Int?, loss: Int, metered: Bool) -> Bool {
+        guard !metered else { return false }
+        guard let uploadAt else { return true }
+        if now - uploadAt >= 86400 { return true }
+        guard let lossAtUpload else { return now - uploadAt >= 600 }   // older entries: refresh once
+        return abs(lossAtUpload - loss) >= 10 && now - uploadAt >= 600
+    }
+
+    /// A measurement counts only if one and the same tunnel connection carried it from start to
+    /// finish. 14 Dec: an upload started on the relay exit finished after a switch to DE Home and was
+    /// filed under the relay (16 KB/s instead of 630).
+    static func sameConnection(start: (exit: String, connectedAt: Double?), end: (exit: String, connectedAt: Double?)) -> Bool {
+        start.exit == end.exit && start.connectedAt != nil && start.connectedAt == end.connectedAt
+    }
 }

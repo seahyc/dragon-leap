@@ -12,18 +12,20 @@ enum Snapshot {
             id: "asn:64500",
             rule: RouteRule(kind: "asn", value: "64500", name: "Example CDN AS64500", added: Date().timeIntervalSince1970, why: nil, by: "龙"),
             why: "直连 95 毫秒，走出口 414 毫秒", by: "龙", network: "", created: Date().timeIntervalSince1970)
-        let states: [(String, String?, Proposal?)] = [("panel", nil, nil), ("proposal", nil, sample), ("trouble", "trouble", nil)]
-        var jobs: [(String, String?, Proposal?, Bool)] = []
-        for dark in [false, true] { for s in states { jobs.append((s.0, s.1, s.2, dark)) } }
+        var states: [(String, String?, Proposal?, Selection?)] = [("panel", nil, nil, nil), ("proposal", nil, sample, nil), ("trouble", "trouble", nil, nil)]
+        // WARP drawn on (or off) over the live choice, without switching anything.
+        if m.isOn, m.hasWarp { var s = m.engine.selection; s.warp.toggle(); states.append((s.warp ? "warp" : "nowarp", nil, nil, s)) }
+        var jobs: [(String, String?, Proposal?, Selection?, Bool)] = []
+        for dark in [false, true] { for s in states { jobs.append((s.0, s.1, s.2, s.3, dark)) } }
         var written: [String] = []
         m.snapshotting = true
         func next() {
             guard !jobs.isEmpty else {
-                m.healthOverride = nil; m.proposalOverride = nil; m.snapshotting = false; m.objectWillChange.send()
+                m.healthOverride = nil; m.proposalOverride = nil; m.selectionOverride = nil; m.snapshotting = false; m.objectWillChange.send()
                 return done(written)
             }
-            let (name, health, proposal, dark) = jobs.removeFirst()
-            m.healthOverride = health; m.proposalOverride = proposal
+            let (name, health, proposal, sel, dark) = jobs.removeFirst()
+            m.healthOverride = health; m.proposalOverride = proposal; m.selectionOverride = sel
             let url = dir.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
             if draw(m, dark: dark, to: url) { written.append(url.path) }
             DispatchQueue.main.async(execute: next)

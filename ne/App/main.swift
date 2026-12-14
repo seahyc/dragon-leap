@@ -11,7 +11,12 @@ let labelWords: [String: String] = [
     "sg": "新加坡", "hk": "香港", "cn": "中国", "us": "美国", "jp": "日本", "tw": "台湾", "my": "马来西亚",
     "uk": "英国", "de": "德国", "au": "澳洲", "kr": "韩国", "id": "印尼",
     "home": "家", "office": "办公室", "lan": "局域网", "link": "通道", "work": "公司", "vps": "云主机",
+    "oracle": "甲骨文", "warp": "WARP",
 ]
+/// A road's name: "oracle" -> "甲骨文", "ts" -> "Tailscale"; "direct" -> "直达".
+func roadName(_ road: String) -> String {
+    road == Selection.direct ? "直达" : road == "ts" ? "Tailscale" : labelWords[road] ?? road
+}
 func label(_ name: String) -> String {
     var base = name
     var via = ""
@@ -92,6 +97,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         if Updater.handOverToLaunchd() { exit(0) }
         DragonctlLink.ensure()
         model.choose = { [weak self] name in self?.choose(name) }
+        model.select = { [weak self] sel in self?.select(sel) }
         model.addExit = { [weak self] in self?.popover.performClose(nil); self?.addExit() }
         model.quit = { NSApp.terminate(nil) }
         popover.behavior = .transient
@@ -289,6 +295,24 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         }
     }
 
+    /// Exit, road and WARP from the panel or dragonctl: one reconnect at most.
+    func select(_ sel: Selection, then log: ((String) -> Void)? = nil) {
+        busy = true; draw()
+        engine.select(sel) { [weak self] error in
+            guard let self else { return }
+            if self.engine.choice != "none" { UserDefaults(suiteName: DragonLeap.appGroup)?.set(self.engine.choice, forKey: "lastExit") }
+            self.busy = false; self.draw()
+            if let log { log(error.map { "error \($0.localizedDescription)" } ?? "ok \(self.engine.choice)") }
+            else if let error { self.alert("飞不起来", error) }
+        }
+    }
+
+    /// Another exit, keeping WARP as it is and the road last used with that exit.
+    func leap(_ exit: String) {
+        let sel = engine.selection
+        select(Selection(exit: exit, road: Routes.road(for: exit, remembered: engine.rememberedRoads, exits: engine.exits), warp: sel.warp))
+    }
+
     // MARK: notify, never act (docs/DESIGN.md: the user decides every switch)
 
     func setUpNotifications() {
@@ -305,10 +329,10 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         let now = Date()
         let since = troubleSince ?? now
         troubleSince = since
-        let x = engine.choice
+        let x = engine.selection.exit ?? engine.choice
         guard now.timeIntervalSince(since) >= 60, now.timeIntervalSince(notifiedAt[x] ?? .distantPast) >= 900 else { return }
         notifiedAt[x] = now
-        let other = model.suggestion ?? engine.exits.first { $0 != x }
+        let other = model.suggestion ?? engine.destinations.first { $0 != x }
         let content = UNMutableNotificationContent()
         content.title = "\(label(x))的门关了"
         let why = zhDetail(engine.detail.isEmpty ? "not answering" : engine.detail)
@@ -328,7 +352,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         let other = response.notification.request.content.userInfo["other"] as? String ?? ""
         DispatchQueue.main.async {
             switch response.actionIdentifier {
-            case "leap" where !other.isEmpty: self.choose(other)
+            case "leap" where !other.isEmpty: self.leap(other)
             case UNNotificationDefaultActionIdentifier: self.item.button.map { self.clicked($0) }
             default: break
             }
@@ -344,6 +368,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
     // MARK: control from scripts and agents
     //
     //   open -g 'dragonleap://choose?exit=home'      (or exit=none)
+    //   open -g 'dragonleap://select?exit=home&road=oracle&warp=1'   (any left out stays as it is)
     //   open -g 'dragonleap://import?path=/path/home.conf'   (named after the file)
     //   open -g 'dragonleap://import?path=/path/home-lan.conf&name=home&full=1'   (same key, as a full exit)
     //   open -g 'dragonleap://via?exit=home&through=office'   (a tunnel inside a tunnel; through=none)
@@ -378,6 +403,26 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
                     self.busy = false; self.draw()
                     log(error.map { "error \($0.localizedDescription)" } ?? "ok \(x)")
                 }
+            case "select":
+                // open -g 'dragonleap://select?exit=de-home&road=oracle&warp=1'   exit=none: off
+                var sel = self.engine.selection
+                if let x = q["exit"] {
+                    if x == "none" { sel.exit = nil }
+                    else {
+                        guard self.engine.destinations.contains(x) else { return log("error unknown exit \(x) (have \(self.engine.destinations.joined(separator: " ")))") }
+                        if x != sel.exit { sel.road = Routes.road(for: x, remembered: self.engine.rememberedRoads, exits: self.engine.exits) }
+                        sel.exit = x
+                    }
+                }
+                if let r = q["road"] {
+                    guard let x = sel.exit, self.engine.roads(x).contains(r) else { return log("error no road \(r) to \(sel.exit ?? "none") (have \(sel.exit.map { self.engine.roads($0).joined(separator: " ") } ?? "none"))") }
+                    sel.road = r
+                }
+                if let w = q["warp"] {
+                    guard Routes.layer(self.engine.exits) != nil else { return log("error WARP is not set up") }
+                    sel.warp = w == "1"
+                }
+                self.select(sel, then: log)
             case "import":
                 let path = q["path"] ?? ""
                 let name = (q["name"] ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent).lowercased()

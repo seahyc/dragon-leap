@@ -53,7 +53,14 @@ def line(s):
     if ex != "none" and act != ex and h == "working":
         h, detail = "trouble", f"{pretty(ex)} is not up yet"
     via = " (app)" if s.get("engine") == "app" else ""
-    if s.get("via") and ex != "none":
+    sel = s.get("selection") or {}
+    if sel.get("exit") not in (None, "none") and ex != "none":
+        head = pretty(sel["exit"])
+        if sel.get("road", "direct") != "direct":
+            head += f" by {sel['road']}"
+        if sel.get("warp"):
+            head += ", WARP on top"
+    elif s.get("via") and ex != "none":
         head += f" via {pretty(s['via'])}"
     if s.get("endpoint_family") and ex != "none":
         head += f" over {s['endpoint_family']}"
@@ -92,6 +99,9 @@ def main(argv=None):
     p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.add_argument("--deep", action="store_true")
     p = sub.add_parser("status"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("on"); p.add_argument("exit")
+    p.add_argument("--road", help="direct, or a relay such as oracle"); p.add_argument("--warp", choices=["on", "off"])
+    p = sub.add_parser("road"); p.add_argument("road", nargs="?")
+    p = sub.add_parser("warp"); p.add_argument("state", nargs="?", choices=["on", "off"])
     sub.add_parser("off")
     sub.add_parser("list")
     p = sub.add_parser("add"); p.add_argument("name"); p.add_argument("conf")
@@ -113,7 +123,32 @@ def main(argv=None):
         s = core.status()
         print(json.dumps(s, ensure_ascii=False) if a.json else line(s))
     elif a.cmd == "on":
-        print(line(core.set_exit(resolve_exit(a.exit, core.exits()))))
+        names = core.exits()
+        x = resolve_exit(a.exit, names)
+        try:
+            if core.roads() and (x in core.roads() or a.road or a.warp):
+                out = core.select(x, a.road, None if a.warp is None else a.warp == "on")
+            else:
+                out = core.set_exit(x)   # a relay copy or WARP by its own name, or an older app
+        except ValueError as e:
+            print(f"error: {e}")
+            sys.exit(1)
+        print(line(out))
+    elif a.cmd in ("road", "warp"):
+        sel = core.selection()
+        if (a.road if a.cmd == "road" else a.state) is None:
+            if a.cmd == "road":
+                ex = sel.get("exit", "none")
+                print(f"{ex}: {sel.get('road', 'direct')} (roads: {' '.join(core.roads().get(ex, ['direct']))})")
+            else:
+                print("WARP on" + (f", inside {sel.get('exit')}" if sel.get("exit") not in (None, "none") else "") if sel.get("warp") else "WARP off")
+            return
+        try:
+            out = core.select(road=a.road) if a.cmd == "road" else core.select(warp=a.state == "on")
+        except ValueError as e:
+            print(f"error: {e}")
+            sys.exit(1)
+        print(line(out))
     elif a.cmd in ("add", "remove"):
         try:
             core.add(a.name, a.conf) if a.cmd == "add" else core.remove(a.name)

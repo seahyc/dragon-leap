@@ -51,5 +51,26 @@ expect(!P.growNow(current: 1280, target: nil, connectedFor: 300, quiet: true), "
 expect(P.metered(gateway: "172.20.10.1") && P.metered(gateway: "192.168.43.1"), "hotspots")
 expect(!P.metered(gateway: "192.168.31.1") && !P.metered(gateway: nil), "Wi-Fi")
 
+// loss and upload are kept per route
+expect(P.routeKey(exit: "warp", via: "de-office") == "warp>de-office", "WARP through the office has its own numbers")
+expect(P.routeKey(exit: "de-home-oracle", via: nil) == "de-home-oracle", "a relay road is its own exit")
+expect(P.routeKey(exit: "warp", via: "de-office") != P.routeKey(exit: "warp", via: "de-home"), "through home differs")
+// light-check loss moves the figure without defining it
+expect(P.blendLoss(old: nil, sample: 30) == 30, "first sample")
+expect(P.blendLoss(old: 20, sample: 0) == 10, "half way")
+// upload: daily, or sooner when loss moved 10+ points; never on a hotspot
+expect(P.uploadDue(now: 1000, uploadAt: nil, lossAtUpload: nil, loss: 0, metered: false), "never measured")
+expect(!P.uploadDue(now: 1000, uploadAt: nil, lossAtUpload: nil, loss: 0, metered: true), "hotspot")
+expect(!P.uploadDue(now: 2000, uploadAt: 1000, lossAtUpload: 20, loss: 15, metered: false), "small change")
+expect(P.uploadDue(now: 2000, uploadAt: 1000, lossAtUpload: 20, loss: 5, metered: false), "loss dropped 15 points")
+expect(!P.uploadDue(now: 1300, uploadAt: 1000, lossAtUpload: 20, loss: 0, metered: false), "not within 10 min")
+expect(P.uploadDue(now: 1000 + 86400, uploadAt: 1000, lossAtUpload: 0, loss: 0, metered: false), "daily")
+expect(P.uploadDue(now: 2000, uploadAt: 1000, lossAtUpload: nil, loss: 0, metered: false), "old entry refreshed once")
+// a measurement spanning a switch or a reconnect is thrown away (14 Dec: relay filed DE Home's upload)
+expect(P.sameConnection(start: ("de-home-oracle", 100), end: ("de-home-oracle", 100)), "same connection")
+expect(!P.sameConnection(start: ("de-home-oracle", 100), end: ("de-home", 130)), "switched exits")
+expect(!P.sameConnection(start: ("de-home-oracle", 100), end: ("de-home-oracle", 160)), "reconnected")
+expect(!P.sameConnection(start: ("de-home-oracle", 100), end: ("de-home-oracle", nil)), "dropped")
+
 print(failures == 0 ? "PacketPolicy: all passed" : "PacketPolicy: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
