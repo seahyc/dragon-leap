@@ -1,0 +1,94 @@
+"""Dragon Leap MCP server (stdio, JSON-RPC 2.0, no dependencies).
+
+Tools: status, doctor, on, off, routes, route_rule, route_propose.
+"""
+
+import json
+import sys
+
+from . import core, routes
+
+PROTOCOL = "2025-06-18"
+
+TOOLS = [
+    {"name": "status", "description": "What this Mac's internet is doing right now: chosen exit, active exit, health in one word plus detail, home-lan tunnel. Instant; no network traffic.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "doctor", "description": "Slow, thorough check (10-20 s): DNS, TLS to AI API hosts, an upload, packet size, conflicts with other VPNs/Tailscale; ends with a verdict and a fix. Use before blaming the network.",
+     "inputSchema": {"type": "object", "properties": {"deep": {"type": "boolean", "description": "also a 1.5 MB upload (skipped on metered networks)"}}}},
+    {"name": "on", "description": "Go out through an exit (e.g. home, office). Interrupts in-flight connections on this Mac, including other agents' requests: only when asked.",
+     "inputSchema": {"type": "object", "required": ["exit"], "properties": {"exit": {"type": "string"}}}},
+    {"name": "off", "description": "Direct connection (no exit). Stays off until someone picks an exit.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "routes", "description": "What skips the exit and why: rules, proposals waiting for the user, and measured direct-vs-exit TCP connect times per network (ASN) on the network the Mac is on now. Instant. Use it to judge which destinations would be faster direct.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "route_rule", "description": "Add or remove a rule sending a domain (example.com; that exact name and www. only, so give each hostname in full), IPv4 range (1.2.3.0/24) or network (AS64500) direct instead of through the exit. Reconnects the exit for 1-2 s. Only when the user asked; otherwise use route_propose.",
+     "inputSchema": {"type": "object", "required": ["op", "rule"], "properties": {
+         "op": {"type": "string", "enum": ["add", "remove"]}, "rule": {"type": "string"}, "why": {"type": "string"}, "by": {"type": "string"}}}},
+    {"name": "route_propose", "description": "Suggest a rule; the user approves or dismisses it in the app's panel. Give the evidence in why (e.g. 'direct 18 ms, exit 420 ms over 2 days').",
+     "inputSchema": {"type": "object", "required": ["rule", "why"], "properties": {
+         "rule": {"type": "string"}, "why": {"type": "string"}, "by": {"type": "string"}, "here": {"type": "boolean", "description": "only on the current network"}}}},
+]
+
+
+def call(name, args):
+    if name == "status":
+        return core.status()
+    if name == "doctor":
+        from . import probes
+        return probes.diagnose(deep=bool(args.get("deep")))
+    if name == "on":
+        return core.set_exit(args["exit"])
+    if name == "off":
+        return core.set_exit("none")
+    if name == "routes":
+        return routes.report()
+    if name == "route_rule":
+        by = args.get("by", "agent")
+        return routes.add(args["rule"], by, args.get("why")) if args["op"] == "add" else routes.remove(args["rule"])
+    if name == "route_propose":
+        return routes.propose(args["rule"], args["why"], args.get("by", "agent"), bool(args.get("here")))
+    raise ValueError(f"unknown tool {name}")
+
+
+def handle(req):
+    m, rid = req.get("method"), req.get("id")
+    if m == "initialize":
+        return {"protocolVersion": req.get("params", {}).get("protocolVersion", PROTOCOL),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "dragon-leap", "version": "0.2.0"},
+                "instructions": "Network status and control for this Mac. Read status first; run doctor before blaming the network; only switch exits when asked."}
+    if m == "tools/list":
+        return {"tools": TOOLS}
+    if m == "tools/call":
+        p = req.get("params", {})
+        try:
+            res = call(p.get("name"), p.get("arguments") or {})
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=1)}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True}
+    if m == "ping":
+        return {}
+    if rid is None:
+        return None
+    raise LookupError(m)
+
+
+def main():
+    for line in sys.stdin:
+        try:
+            req = json.loads(line)
+        except ValueError:
+            continue
+        try:
+            res = handle(req)
+            if req.get("id") is None:
+                continue
+            msg = {"jsonrpc": "2.0", "id": req["id"], "result": res}
+        except LookupError as e:
+            msg = {"jsonrpc": "2.0", "id": req.get("id"), "error": {"code": -32601, "message": f"method not found: {e}"}}
+        sys.stdout.write(json.dumps(msg) + "\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

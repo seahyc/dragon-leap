@@ -1,0 +1,170 @@
+"""dragonctl status/on/off/list (engine-aware, via core) and doctor (the slow, thorough check)."""
+
+import argparse
+import json
+import sys
+import time
+
+from . import core, probes, routes
+
+
+def human(d):
+    ex = d["exit_probe"]
+    out = [f"verdict: {d['verdict']}" + (f"  (failing: {d['failing_layer']})" if d["failing_layer"] else "")]
+    if d["suggested_fix"]:
+        out.append(f"fix:     {d['suggested_fix']}")
+    net = d["network"]
+    out.append(f"exit:    chosen {d['chosen_exit']}, active {d['active_exit']}")
+    out.append(f"network: gateway {net['gateway']} ({net['interface']})" + (", metered" if net["metered"] else ""))
+    out.append(f"dns:     {'ok' if ex['dns']['ok'] else 'FAIL'} {ex['dns'].get('ms')} ms {ex['dns'].get('error', '')}".rstrip())
+    for a in ex["api"]:
+        out.append(f"api:     {'ok  ' if a['ok'] else 'FAIL'} {a['url']} {a.get('http_status', a.get('error', ''))} {a['ms']} ms")
+    if ex.get("upload"):
+        u = ex["upload"]
+        out.append(f"upload:  {'ok' if u['ok'] else 'FAIL'} {u['bytes'] // 1024} KB in {u['ms']} ms" + (f" ({u['kbps']} kbit/s)" if u.get("kbps") else f" {u.get('error', '')}"))
+    pm = ex.get("pmtu") or {}
+    out.append("pmtu:    " + ("ok, MTU %s" % pm.get("mtu") if pm.get("ok") else pm.get("verdict") or pm.get("skipped", "")))
+    for name, s in (d["status"].get("sites") or {}).items():
+        out.append(f"site:    {name} " + (f"up, handshake {s.get('handshake_age_s')}s ago" if s.get("up") else "down"))
+    for c in d["conflicts"]:
+        out.append(f"warning: {c}")
+    return "\n".join(out)
+
+
+def pretty(x):
+    return " ".join(w.upper() if len(w) <= 2 else w.capitalize() for w in x.split("-"))
+
+
+def _ago(secs):
+    secs = max(0, int(secs))
+    if secs < 90:
+        return "just now"
+    if secs < 5400:
+        return f"{round(secs / 60)} min ago"
+    if secs < 129600:
+        return f"{round(secs / 3600)} h ago"
+    return f"{round(secs / 86400)} d ago"
+
+
+def line(s):
+    ex, act, h = s.get("exit", "none"), s.get("active", "none"), s.get("health", "unknown")
+    head = "Off (direct)" if ex == "none" else pretty(ex)
+    detail = s.get("detail", "")
+    if ex != "none" and act != ex and h == "working":
+        h, detail = "trouble", f"{pretty(ex)} is not up yet"
+    via = " (app)" if s.get("engine") == "app" else ""
+    if s.get("via") and ex != "none":
+        head += f" via {pretty(s['via'])}"
+    if s.get("endpoint_family") and ex != "none":
+        head += f" over {s['endpoint_family']}"
+    road = s.get("path_ms")
+    slow = f" · slow road: {road} ms to the exit's front door" if road and road >= 250 else ""
+    pk = []
+    if s.get("mtu"):
+        m = f"packets {s['mtu']} B"
+        if s.get("mtu_manual"):
+            m += " (pinned)"
+        elif s.get("mtu_next"):
+            m += f" ({s['mtu_next']} B fits; used when the tunnel is next quiet)"
+        if s.get("mtu_checked_epoch"):
+            m += f", checked {_ago(time.time() - s['mtu_checked_epoch'])}"
+        pk.append(m)
+    if s.get("loss_pct") is not None:
+        pk.append(f"loss {s['loss_pct']}%")
+    if s.get("upload_kbps") is not None:
+        pk.append(f"upload {s['upload_kbps']} KB/s" + ("" if s.get("upload_ok") else " (1.5 MB didn't finish in 40 s)"))
+    packets = (" · " + ", ".join(pk)) if pk and ex != "none" else ""
+    return f"{head}{via} · {h}" + (f": {detail}" if detail else "") + slow + packets
+
+
+def resolve_exit(x, names):
+    if x in names or x == "none":
+        return x
+    for n in names:
+        if n.split("-", 1)[-1] == x:
+            return n
+    return x
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="dragonctl")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.add_argument("--deep", action="store_true")
+    p = sub.add_parser("status"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("on"); p.add_argument("exit")
+    sub.add_parser("off")
+    sub.add_parser("list")
+    p = sub.add_parser("add"); p.add_argument("name"); p.add_argument("conf")
+    p = sub.add_parser("remove"); p.add_argument("name")
+    p = sub.add_parser("via"); p.add_argument("exit", nargs="?"); p.add_argument("through", nargs="?")
+    p = sub.add_parser("routes"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("rule"); p.add_argument("op", choices=["add", "rm"]); p.add_argument("what")
+    p.add_argument("--why"); p.add_argument("--by", default="agent")
+    p = sub.add_parser("propose"); p.add_argument("what"); p.add_argument("--why", required=True)
+    p.add_argument("--by", default="agent"); p.add_argument("--here", action="store_true")
+    p = sub.add_parser("answer"); p.add_argument("id"); p.add_argument("verdict", choices=["yes", "no"])
+    sub.add_parser("sample")
+    p = sub.add_parser("endpoint6"); p.add_argument("exit"); p.add_argument("endpoint", help="host:port, or off")
+    a = ap.parse_args(argv)
+    if a.cmd == "doctor":
+        d = probes.diagnose(deep=a.deep)
+        print(json.dumps(d, indent=1, ensure_ascii=False) if a.json else human(d))
+    elif a.cmd == "status":
+        s = core.status()
+        print(json.dumps(s, ensure_ascii=False) if a.json else line(s))
+    elif a.cmd == "on":
+        print(line(core.set_exit(resolve_exit(a.exit, core.exits()))))
+    elif a.cmd in ("add", "remove"):
+        try:
+            core.add(a.name, a.conf) if a.cmd == "add" else core.remove(a.name)
+        except ValueError as e:
+            print(f"error: {e}")
+            sys.exit(1)
+        print(f"{'added' if a.cmd == 'add' else 'removed'} {a.name}")
+    elif a.cmd == "via":
+        if a.exit and not a.through:
+            ap.error("usage: dragonctl via [<exit> <through|none>]")
+        try:
+            names = core.exits()
+            got = core.set_via(resolve_exit(a.exit, names), resolve_exit(a.through, names)) if a.exit else core.vias()
+        except ValueError as e:
+            print(f"error: {e}")
+            sys.exit(1)
+        print("\n".join(f"{k} goes through {v}" for k, v in sorted(got.items())) or "every exit goes straight")
+    elif a.cmd == "endpoint6":
+        ep = "" if a.endpoint == "off" else a.endpoint
+        print(routes._send("endpoint6", exit=resolve_exit(a.exit, core.exits()), endpoint=ep))
+    elif a.cmd == "off":
+        print(line(core.set_exit("none")))
+    elif a.cmd == "routes":
+        r = routes.report()
+        if a.json:
+            print(json.dumps(r, ensure_ascii=False, indent=1))
+        else:
+            print(f"network: {r['network'] or 'unknown'}")
+            for x in r["rules"]:
+                print(f"rule:     direct {x['kind']}:{x['value']}  {x['name']}" + (f"  ({x['why']})" if x.get("why") else "") + (f"  by {x['by']}" if x.get("by") else ""))
+            for x in r["proposals"]:
+                print(f"proposal: {x['id']}  {x['rule']['name']}  {x['why']}  by {x['by']}")
+            for x in r["here"]:
+                print(f"seen:     AS{x['asn']} {x['name'][:32]:32} {x['country']}  direct {x.get('direct_ms', '-')} ms  exit {x.get('exit_ms', '-')} ms  ({x['samples']} samples)")
+    elif a.cmd in ("rule", "propose"):
+        if a.cmd == "propose":
+            out = routes.propose(a.what, a.why, a.by, a.here)
+        else:
+            out = routes.add(a.what, a.by, a.why) if a.op == "add" else routes.remove(a.what)
+        print(out)
+        if out.startswith("error"):
+            sys.exit(1)
+    elif a.cmd == "answer":
+        print(routes.answer(a.id, a.verdict == "yes"))
+    elif a.cmd == "sample":
+        print(routes.sample())
+    elif a.cmd == "list":
+        app = core.app_exits()
+        for n in core.exits():
+            print(n + ("  (app)" if n in app else ""))
+
+
+if __name__ == "__main__":
+    main()
