@@ -13,7 +13,7 @@ enum Snapshot {
         let sample = Proposal(
             id: "asn:64500",
             rule: RouteRule(kind: "asn", value: "64500", name: "Example CDN AS64500", added: Date().timeIntervalSince1970, why: nil, by: "龙"),
-            why: "直连 95 毫秒，走出口 414 毫秒", by: "龙", network: "", created: Date().timeIntervalSince1970)
+            why: demo ? "直连 38 毫秒，走出口 290 毫秒" : "直连 95 毫秒，走出口 414 毫秒", by: "龙", network: "", created: Date().timeIntervalSince1970)
         var states: [(String, String?, Proposal?, Selection?)] = [("panel", nil, nil, nil), ("proposal", nil, sample, nil), ("trouble", "trouble", nil, nil)]
         // WARP drawn on (or off) over the live choice, without switching anything.
         if m.isOn, m.hasWarp { var s = m.sel; s.warp.toggle(); states.append((s.warp ? "warp" : "nowarp", nil, nil, s)) }
