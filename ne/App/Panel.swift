@@ -114,7 +114,9 @@ final class PanelModel: ObservableObject {
         if let up { parts.append("↑上行 \(PacketPolicy.rate(up))") }
         if let down { parts.append("↓下行 \(PacketPolicy.rate(down))") }
         // Lines may break between the numbers, never inside one ("1.8 / MB/s").
-        return parts.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
+        // Chinese may break between any two characters, so each part is glued with word joiners (U+2060).
+        let glued = parts.map { p in p.replacingOccurrences(of: " ", with: "\u{00A0}").map(String.init).joined(separator: "\u{2060}") }
+        return glued.joined(separator: " · ")
     }
     var measureOverride: ((String, String) -> Engine.RoadMeasure?)?
     /// One line under a road: what kind of road it is, or why it can't be used now.
