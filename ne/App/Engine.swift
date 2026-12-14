@@ -78,6 +78,15 @@ final class Engine {
     }
 
     init() {
+        // The app may start with a tunnel already up (an update, a restart): learn the network now, so the
+        // numbers measured on it show at once instead of after the next check.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let net = PacketSize.network()
+            DispatchQueue.main.async {
+                guard let self, self.packetNetwork == nil, let net else { return }
+                self.packetNetwork = net; self.writeStatus(exit: self.choice); self.onChange?()
+            }
+        }
         pathMonitor.pathUpdateHandler = { [weak self] path in
             DispatchQueue.main.async {
                 guard let self else { return }
