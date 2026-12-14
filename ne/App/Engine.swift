@@ -133,7 +133,7 @@ final class Engine {
         return nil
     }
 
-    // MARK: exit, road and WARP (ne/App/Selection.swift)
+    // MARK: exit, road and layer (ne/App/Selection.swift)
 
     /// The three choices the panel shows, read from what runs.
     var selection: Selection { Routes.decompose(choice: choice, vias: vias, exits: exits) }
@@ -149,20 +149,36 @@ final class Engine {
         var endToEnd = false     // ms is through the tunnel (true) or only to the front door (false)
         var loss: Int?
         var upload: Int?
+        var download: Int?
         var measured: Double?
         var block: Block?
     }
-    func measure(exit: String, road: String, warp: Bool? = nil) -> RoadMeasure {
+    /// `layer`: whether a road is usable depends on the layer on top (default: the one chosen now);
+    /// the road's numbers are its own, without a layer.
+    func measure(exit: String, road: String, layer: String?? = .none) -> RoadMeasure {
         var m = RoadMeasure()
-        m.block = Routes.block(exit: exit, road: road, warp: warp ?? selection.warp, exits: exits)
-        if let q = packets.quality(exit: Routes.qualityKey(exit: exit, road: road, exits: exits), network: packetNetwork) {
-            m.loss = q.lossPct; m.upload = q.uploadKBps; m.measured = q.measured
-            if let r = q.rttMs { m.ms = r; m.endToEnd = true }
-        }
+        m.block = Routes.block(exit: exit, road: road, layer: layer ?? selection.layer, exits: exits)
+        fill(&m, key: Routes.qualityKey(exit: exit, road: road, exits: exits))
         if m.ms == nil {
             m.ms = Routes.carrier(road).flatMap { pathMs[$0] } ?? pathMs[Routes.manager(exit: exit, road: road, exits: exits)]
         }
         return m
+    }
+
+    /// A layer on top of this exit and road: why not (if so), and what it measured the last time it ran
+    /// there (kept per exit, road and layer), else the time to the layer's own front door.
+    func measure(layer: String, exit: String?, road: String) -> RoadMeasure {
+        var m = RoadMeasure()
+        m.block = Routes.block(layer: layer, exit: exit, road: road, exits: exits)
+        if let exit { fill(&m, key: Routes.qualityKey(exit: exit, road: road, layer: layer, exits: exits)) }
+        if m.ms == nil { m.ms = pathMs[layer] }
+        return m
+    }
+
+    private func fill(_ m: inout RoadMeasure, key: String) {
+        guard let q = packets.quality(exit: key, network: packetNetwork) else { return }
+        m.loss = q.lossPct; m.upload = q.uploadKBps; m.download = q.downloadKBps; m.measured = q.measured
+        if let r = q.rttMs { m.ms = r; m.endToEnd = true }
     }
 
     /// Apply three choices: one configuration to run, and the carrying table it needs (a tunnel road, or
@@ -170,9 +186,12 @@ final class Engine {
     /// Reconnects once.
     func select(_ sel: Selection, completion: @escaping (Error?) -> Void) {
         guard let plan = Routes.compose(sel, exits: exits) else {
-            let why = sel.exit.flatMap { Routes.block(exit: $0, road: sel.road, warp: sel.warp, exits: exits) } == .warpOnTunnel
-                ? "WARP can't ride a tunnel road (three tunnels deep); pick a straight or relay road, or turn WARP off"
-                : "no road \(sel.road) to \(sel.exit ?? "none")"
+            let why: String
+            switch Routes.block(layer: sel.layer, exit: sel.exit, road: sel.road, exits: exits) {
+            case .noSuchLayer?: why = "no layer \(sel.layer ?? "") is set up (dragonctl layers)"
+            case .layerOnTunnel?: why = "a layer can't ride a tunnel road (three tunnels deep); pick a straight or relay road, or set the layer off"
+            default: why = "no road \(sel.road) to \(sel.exit ?? "none")"
+            }
             return completion(EngineError.via(why))
         }
         for (inner, carrier) in plan.vias {
@@ -811,24 +830,34 @@ final class Engine {
             if let q = packets.quality(exit: routeKey(exit), network: packetNetwork) {
                 out["loss_pct"] = q.lossPct
                 if let u = q.uploadKBps { out["upload_kbps"] = u; out["upload_ok"] = q.uploadOK ?? false }
+                if let d = q.downloadKBps { out["download_kbps"] = d }
             }
         }
         if let site { out["site"] = site }
         if let outer = via(exit) { out["via"] = outer }
         out["vias"] = vias
         let sel = selection
-        out["selection"] = ["exit": sel.exit ?? "none", "road": sel.road, "warp": sel.warp] as [String: Any]
+        out["selection"] = ["exit": sel.exit ?? "none", "road": sel.road, "layer": sel.layer ?? "off", "warp": sel.warp] as [String: Any]
+        func numbers(_ q: RoadMeasure) -> [String: Any] {
+            var d: [String: Any] = ["end_to_end": q.endToEnd]
+            if let v = q.ms { d["ms"] = v }
+            if let v = q.loss { d["loss_pct"] = v }
+            if let v = q.upload { d["upload_kbps"] = v }
+            if let v = q.download { d["download_kbps"] = v }
+            if let v = q.measured { d["measured_epoch"] = Int(v) }
+            if let b = q.block { d["blocked"] = "\(b)" }
+            return d
+        }
+        // every layer set up, with its numbers on top of the chosen exit and road
+        out["layers"] = Routes.layers(exits).map { l -> [String: Any] in
+            var d = numbers(measure(layer: l, exit: sel.exit, road: sel.road))
+            d["name"] = l; d["label"] = Routes.layerLabel(l)
+            return d
+        }
         out["roads"] = Dictionary(uniqueKeysWithValues: destinations.map { ($0, roads($0)) })
         out["road_quality"] = Dictionary(uniqueKeysWithValues: destinations.map { e in
             (e, Dictionary(uniqueKeysWithValues: roads(e).map { r -> (String, [String: Any]) in
-                let q = measure(exit: e, road: r)
-                var d: [String: Any] = ["end_to_end": q.endToEnd]
-                if let v = q.ms { d["ms"] = v }
-                if let v = q.loss { d["loss_pct"] = v }
-                if let v = q.upload { d["upload_kbps"] = v }
-                if let v = q.measured { d["measured_epoch"] = Int(v) }
-                if let b = q.block { d["blocked"] = "\(b)" }
-                return (r, d)
+                (r, numbers(measure(exit: e, road: r)))
             }))
         })
         out["relays"] = Dictionary(uniqueKeysWithValues: destinations.map { ($0, Routes.relays($0, exits: exits)) })

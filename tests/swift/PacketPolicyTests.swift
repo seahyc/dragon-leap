@@ -66,6 +66,16 @@ expect(P.uploadDue(now: 2000, uploadAt: 1000, lossAtUpload: 20, loss: 5, metered
 expect(!P.uploadDue(now: 1300, uploadAt: 1000, lossAtUpload: 20, loss: 0, metered: false), "not within 10 min")
 expect(P.uploadDue(now: 1000 + 86400, uploadAt: 1000, lossAtUpload: 0, loss: 0, metered: false), "daily")
 expect(P.uploadDue(now: 2000, uploadAt: 1000, lossAtUpload: nil, loss: 0, metered: false), "old entry refreshed once")
+// download: same rule as the upload, plus a one-off fill for entries measured before downloads were
+expect(P.downloadMissing(uploadAt: 1000, downloadAt: nil, metered: false), "old entry gets a download")
+expect(!P.downloadMissing(uploadAt: 1000, downloadAt: nil, metered: true), "not on a hotspot")
+expect(!P.downloadMissing(uploadAt: 1000, downloadAt: 1000, metered: false), "already measured")
+expect(!P.downloadMissing(uploadAt: nil, downloadAt: nil, metered: false), "never measured: uploadDue covers it")
+// speeds for people
+expect(P.rate(550) == "550 KB/s", "KB/s below 1000")
+expect(P.rate(2100) == "2.1 MB/s", "MB/s with one decimal")
+expect(P.rate(12400) == "12 MB/s", "whole MB/s from 10")
+expect(P.rate(999) == "999 KB/s" && P.rate(1000) == "1.0 MB/s", "the boundary")
 // a measurement spanning a switch or a reconnect is thrown away (14 Dec: relay filed DE Home's upload)
 expect(P.sameConnection(start: ("de-home-oracle", 100), end: ("de-home-oracle", 100)), "same connection")
 expect(!P.sameConnection(start: ("de-home-oracle", 100), end: ("de-home", 130)), "switched exits")

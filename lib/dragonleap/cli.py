@@ -61,8 +61,9 @@ def line(s):
             head += f" inside {pretty(r[4:])}"
         elif r != "direct":
             head += f" by {r}"
-        if sel.get("warp"):
-            head += ", WARP on top"
+        lay = sel.get("layer") or ("warp" if sel.get("warp") else "off")
+        if lay != "off":
+            head += f", {core.layer_label(lay)} on top"
     elif s.get("via") and ex != "none":
         head += f" via {pretty(s['via'])}"
     if s.get("endpoint_family") and ex != "none":
@@ -82,9 +83,43 @@ def line(s):
     if s.get("loss_pct") is not None:
         pk.append(f"loss {s['loss_pct']}%")
     if s.get("upload_kbps") is not None:
-        pk.append(f"upload {s['upload_kbps']} KB/s" + ("" if s.get("upload_ok") else " (1.5 MB didn't finish in 40 s)"))
+        pk.append(f"upload {rate(s['upload_kbps'])}" + ("" if s.get("upload_ok") else " (1.5 MB didn't finish in 40 s)"))
+    if s.get("download_kbps") is not None:
+        pk.append(f"download {rate(s['download_kbps'])}")
     packets = (" · " + ", ".join(pk)) if pk and ex != "none" else ""
     return f"{head}{via} · {h}" + (f": {detail}" if detail else "") + slow + packets
+
+
+def rate(kbps):
+    """550 -> "550 KB/s", 2100 -> "2.1 MB/s", 12400 -> "12 MB/s" (PacketPolicy.rate)."""
+    if kbps < 1000:
+        return f"{kbps} KB/s"
+    mb = kbps / 1000
+    return f"{mb:.1f} MB/s" if mb < 10 else f"{round(mb)} MB/s"
+
+
+def _numbers(m):
+    out = ""
+    if m.get("loss_pct") is not None:
+        out += f", loss {m['loss_pct']}%"
+    if m.get("upload_kbps") is not None:
+        out += f", up {rate(m['upload_kbps'])}"
+    if m.get("download_kbps") is not None:
+        out += f", down {rate(m['download_kbps'])}"
+    return out
+
+
+def layers_table(s):
+    """One line per layer: the one on (*), off, and each layer's numbers on top of the current exit and road."""
+    sel = s.get("selection") or {}
+    cur = sel.get("layer") or ("warp" if sel.get("warp") else "off")
+    out = [f" {'*' if cur == 'off' else ' '} {'off':18} no layer: sites see the exit's address"]
+    for m in s.get("layers") or []:
+        on = "*" if m["name"] == cur else " "
+        ms = (f"{m['ms']} ms" + ("" if m.get("end_to_end") else " to its front door")) if m.get("ms") is not None else "not measured"
+        why = f"  (unavailable: {m['blocked']})" if m.get("blocked") else ""
+        out.append(f" {on} {m['name']:18} {m.get('label', m['name']):14} {ms}{_numbers(m)}{why}")
+    return "\n".join(out)
 
 
 def roads_table(s):
@@ -99,9 +134,8 @@ def roads_table(s):
             on = "*" if sel.get("exit") == ex and sel.get("road") == r else " "
             kind = "straight" if r == "direct" else (f"inside {pretty(r[4:])}" if r.startswith("via:") else "relay")
             ms = f"{m['ms']} ms" + ("" if m.get("end_to_end") else " to first hop") if m.get("ms") is not None else "not measured"
-            loss = f", loss {m['loss_pct']}%" if m.get("loss_pct") is not None else ""
             why = f"  (unavailable: {m['blocked']})" if m.get("blocked") else ""
-            out.append(f" {on} {r:18} {kind:22} {ms}{loss}{why}")
+            out.append(f" {on} {r:18} {kind:22} {ms}{_numbers(m)}{why}")
     return "\n".join(out) or "no exits"
 
 
@@ -120,12 +154,16 @@ def main(argv=None):
     p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.add_argument("--deep", action="store_true")
     p = sub.add_parser("status"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("on"); p.add_argument("exit")
-    p.add_argument("--road", help="direct, a relay (oracle), or another exit to carry this one (office)"); p.add_argument("--warp", choices=["on", "off"])
+    p.add_argument("--road", help="direct, a relay (oracle), or another exit to carry this one (office)")
+    p.add_argument("--layer", help="a layer on top (warp, or one added with layer add), or off")
+    p.add_argument("--warp", choices=["on", "off"], help="older form of --layer warp|off")
     p = sub.add_parser("road"); p.add_argument("road", nargs="?")
     p = sub.add_parser("roads"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("relay"); p.add_argument("op", choices=["add"]); p.add_argument("name"); p.add_argument("endpoint", help="host:port")
     p.add_argument("--for", dest="exit", required=True, help="the exit this relay forwards to")
     p = sub.add_parser("warp"); p.add_argument("state", nargs="?", choices=["on", "off"])
+    p = sub.add_parser("layer"); p.add_argument("args", nargs="*", help="<name>|off, or add <name> <WireGuard conf>")
+    p = sub.add_parser("layers"); p.add_argument("--json", action="store_true")
     sub.add_parser("off")
     sub.add_parser("list")
     p = sub.add_parser("add"); p.add_argument("name"); p.add_argument("conf")
@@ -150,10 +188,12 @@ def main(argv=None):
         names = core.exits()
         x = resolve_exit(a.exit, names)
         try:
-            if core.roads() and (x in core.roads() or a.road or a.warp):
-                out = core.select(x, a.road, None if a.warp is None else a.warp == "on")
+            if a.warp is not None and a.layer is None:
+                a.layer = "warp" if a.warp == "on" else "off"
+            if core.roads() and (x in core.roads() or a.road or a.layer):
+                out = core.select(x, a.road, layer=a.layer)
             else:
-                out = core.set_exit(x)   # a relay copy or WARP by its own name, or an older app
+                out = core.set_exit(x)   # a relay copy or a layer by its own name, or an older app
         except ValueError as e:
             print(f"error: {e}")
             sys.exit(1)
@@ -165,14 +205,40 @@ def main(argv=None):
                 ex = sel.get("exit", "none")
                 print(f"{ex}: {sel.get('road', 'direct')} (roads: {' '.join(core.roads().get(ex, ['direct']))})")
             else:
-                print("WARP on" + (f", inside {sel.get('exit')}" if sel.get("exit") not in (None, "none") else "") if sel.get("warp") else "WARP off")
+                lay = sel.get("layer", "off")
+                print(f"{core.layer_label(lay)} on" + (f", inside {sel.get('exit')}" if sel.get("exit") not in (None, "none") else "") if lay != "off" else "layer off")
             return
         try:
-            out = core.select(road=a.road) if a.cmd == "road" else core.select(warp=a.state == "on")
+            out = core.select(road=a.road) if a.cmd == "road" else core.select(layer="warp" if a.state == "on" else "off")
         except ValueError as e:
             print(f"error: {e}")
             sys.exit(1)
         print(line(out))
+    elif a.cmd == "layer":
+        try:
+            if not a.args:
+                sel = core.selection()
+                lay = sel.get("layer", "off")
+                names = [m["name"] for m in core.layers()]
+                print((f"{lay} ({core.layer_label(lay)})" if lay != "off" else "off") + f" (layers: {' '.join(names) or 'none'})")
+                return
+            if a.args[0] == "add":
+                if len(a.args) != 3:
+                    ap.error("usage: dragonctl layer add <name> <WireGuard conf>")
+                print(f"added layer {core.add_layer(a.args[1], a.args[2])} (off until you pick it)")
+                return
+            if len(a.args) != 1:
+                ap.error("usage: dragonctl layer [<name>|off] | layer add <name> <conf>")
+            out = core.select(layer=a.args[0])
+        except ValueError as e:
+            print(f"error: {e}")
+            sys.exit(1)
+        print(line(out))
+    elif a.cmd == "layers":
+        s = core.status()
+        if "layers" not in s:
+            s["layers"] = core.layers()
+        print(json.dumps({"selection": s.get("selection"), "layers": s["layers"]}, ensure_ascii=False, indent=1) if a.json else layers_table(s))
     elif a.cmd == "roads":
         s = core.roads_report()
         print(json.dumps(s, ensure_ascii=False, indent=1) if a.json else roads_table(s))

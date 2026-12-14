@@ -302,7 +302,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         }
     }
 
-    /// Exit, road and WARP from the panel or dragonctl: one reconnect at most.
+    /// Exit, road and layer from the panel or dragonctl: one reconnect at most.
     func select(_ sel: Selection, then log: ((String) -> Void)? = nil) {
         busy = true; draw()
         engine.select(sel) { [weak self] error in
@@ -314,10 +314,10 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         }
     }
 
-    /// Another exit, keeping WARP as it is and the road last used with that exit.
+    /// Another exit, keeping the layer as it is and the road last used with that exit.
     func leap(_ exit: String) {
         let sel = engine.selection
-        select(Selection(exit: exit, road: Routes.road(for: exit, remembered: engine.rememberedRoads, exits: engine.exits), warp: sel.warp))
+        select(Selection(exit: exit, road: Routes.road(for: exit, remembered: engine.rememberedRoads, exits: engine.exits), layer: sel.layer))
     }
 
     // MARK: notify, never act (docs/DESIGN.md: the user decides every switch)
@@ -375,7 +375,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
     // MARK: control from scripts and agents
     //
     //   open -g 'dragonleap://choose?exit=home'      (or exit=none)
-    //   open -g 'dragonleap://select?exit=home&road=oracle&warp=1'   (any left out stays as it is)
+    //   open -g 'dragonleap://select?exit=home&road=oracle&layer=warp'   (layer=off; any left out stays as it is; warp=1/0 still works)
     //   open -g 'dragonleap://import?path=/path/home.conf'   (named after the file)
     //   open -g 'dragonleap://import?path=/path/home-lan.conf&name=home&full=1'   (same key, as a full exit)
     //   open -g 'dragonleap://via?exit=home&through=office'   (a tunnel inside a tunnel; through=none)
@@ -411,7 +411,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
                     log(error.map { "error \($0.localizedDescription)" } ?? "ok \(x)")
                 }
             case "select":
-                // open -g 'dragonleap://select?exit=de-home&road=oracle&warp=1'   exit=none: off
+                // open -g 'dragonleap://select?exit=de-home&road=oracle&layer=warp'   exit=none: off, layer=off: no layer
                 var sel = self.engine.selection
                 if let x = q["exit"] {
                     if x == "none" { sel.exit = nil }
@@ -425,9 +425,21 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
                     guard let x = sel.exit, let id = Routes.resolve(road: r, exit: x, exits: self.engine.exits) else { return log("error no road \(r) to \(sel.exit ?? "none") (have \(sel.exit.map { self.engine.roads($0).joined(separator: " ") } ?? "none"))") }
                     sel.road = id
                 }
-                if let w = q["warp"] {
-                    guard Routes.layer(self.engine.exits) != nil else { return log("error WARP is not set up") }
-                    sel.warp = w == "1"
+                let layers = Routes.layers(self.engine.exits)
+                if let w = q["warp"] {   // the older switch: WARP on or off
+                    if w == "1" {
+                        guard let l = layers.first(where: { !$0.hasPrefix(Routes.layerPrefix) }) ?? layers.first else { return log("error no layer is set up") }
+                        sel.layer = l
+                    } else { sel.layer = nil }
+                }
+                if let l = q["layer"] {
+                    if ["off", "none", "无", ""].contains(l) { sel.layer = nil }
+                    else {
+                        guard let id = Routes.resolve(layer: l, exits: self.engine.exits) else {
+                            return log("error no layer \(l) (have \(layers.isEmpty ? "none" : layers.joined(separator: " ")))")
+                        }
+                        sel.layer = id
+                    }
                 }
                 self.select(sel, then: log)
             case "import":

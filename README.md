@@ -32,6 +32,7 @@ It connects to a WireGuard server you already run: the one in your home or offic
 - **Fits the packet size to the network.** Some networks drop large packets, so pages load but uploads stall. DragonLeap measures and adjusts.
 - **Local traffic stays local** (optional). Addresses in the country you are in go straight out over the local network, which is faster for nearby sites.
 - **Suggests shortcuts.** When a service is clearly faster without the tunnel, it asks before adding a direct route. You can add rules yourself for a domain, an address range or a network (ASN).
+- **An optional outer layer (外罩).** Any WireGuard config can be registered as a layer (`dragonctl layer add`), for example Cloudflare WARP. Pick one, or none, in the panel; sites then see the layer's address instead of your exit's. Off unless you choose it.
 - **A tunnel inside a tunnel.** `dragonctl via home office` reaches one exit through another, for example when one network only admits traffic from the other.
 
 ## For AI agents: `dragonctl`

@@ -95,6 +95,22 @@ enum PacketPolicy {
         return abs(lossAtUpload - loss) >= 10 && now - uploadAt >= 600
     }
 
+    /// Bytes in the download test: big enough to get past TCP's slow start on a fast road.
+    static let downloadBytes = 5_000_000
+
+    /// Entries from before downloads were measured: fill the download in once (not on a hotspot),
+    /// without waiting a day for the upload rule.
+    static func downloadMissing(uploadAt: Double?, downloadAt: Double?, metered: Bool) -> Bool {
+        !metered && uploadAt != nil && downloadAt == nil
+    }
+
+    /// A speed for people: "550 KB/s", "2.1 MB/s", "12 MB/s".
+    static func rate(_ kbps: Int) -> String {
+        if kbps < 1000 { return "\(kbps) KB/s" }
+        let mb = Double(kbps) / 1000
+        return mb < 10 ? String(format: "%.1f MB/s", mb) : "\(Int(mb.rounded())) MB/s"
+    }
+
     /// A measurement counts only if one and the same tunnel connection carried it from start to
     /// finish. 14 Dec: an upload started on the relay exit finished after a switch to DE Home and was
     /// filed under the relay (16 KB/s instead of 630).

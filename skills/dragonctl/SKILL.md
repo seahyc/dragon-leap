@@ -14,6 +14,8 @@ The command line for DragonLeap (DragonLeap), a menu bar app that sends this Mac
 | `dragonctl status [--json]` | the chosen exit and whether it works, in one line. Instant |
 | `dragonctl doctor [--json]` | 10-20 s: DNS, AI API hosts, an upload, packet size, conflicts; a verdict and a fix. Run before blaming the network |
 | `dragonctl list` | exits |
+| `dragonctl roads [--json]` | every road to every exit, with its last round trip, loss, upload and download |
+| `dragonctl layers [--json]` | every layer (外罩, e.g. WARP) set up, which one is on, and its numbers on top of the current exit and road |
 | `dragonctl routes [--json]` | route rules, proposals waiting for the user, and measured TCP connect times direct vs through the exit, per network (ASN) and per place the Mac is (country and gateway), with the apps that use each network |
 
 ## Change (only when the user asked)
@@ -24,6 +26,8 @@ The command line for DragonLeap (DragonLeap), a menu bar app that sends this Mac
 | `dragonctl rule add <example.com \| 1.2.3.0/24 \| AS64500> --why "..." --by <you>` | send it direct, skipping the exit. Reconnects the exit for 1-2 s |
 | `dragonctl rule rm <rule>` | remove a rule |
 | `dragonctl via <exit> <through\|none>` | a tunnel inside a tunnel: `via home office` reaches home inside the office tunnel. Reconnects the exit if it is running |
+| `dragonctl layer <name\|off>` | put a layer on top of the exit (sites see the layer's address, e.g. Cloudflare for `warp`), or none. One at most; refused on a tunnel road. `warp on\|off` is the same as `layer warp\|off` |
+| `dragonctl layer add <name> <WireGuard conf>` | register another layer (provider, account or region). Off until someone picks it |
 | `dragonctl add <name> <WireGuard conf>` / `remove <name>` | add, replace or delete an exit |
 
 With `via home office`, traffic for `home` travels inside the `office` tunnel. If the outer tunnel drops, traffic stops instead of going round it. Route rules and local traffic still leave through the Wi-Fi the Mac is on.

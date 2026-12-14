@@ -59,7 +59,7 @@ def test_mcp_tools():
                        env=env, capture_output=True, text=True, timeout=30)
     resp = [json.loads(l) for l in r.stdout.splitlines()]
     assert [x["id"] for x in resp] == [1, 2, 3]
-    assert {t["name"] for t in resp[1]["result"]["tools"]} == {"status", "doctor", "on", "road", "roads", "relay_add", "warp", "off", "routes", "route_rule", "route_propose"}
+    assert {t["name"] for t in resp[1]["result"]["tools"]} == {"status", "doctor", "on", "road", "roads", "layer", "layers", "relay_add", "warp", "off", "routes", "route_rule", "route_propose"}
     assert "health" in resp[2]["result"]["content"][0]["text"]
 
 
@@ -190,12 +190,69 @@ def test_roads_table_marks_the_current_road_and_why_others_cannot_be_used():
          "roads": {"de-home": ["direct", "oracle", "via:de-office"]},
          "road_quality": {"de-home": {"direct": {"ms": 112, "loss_pct": 4, "end_to_end": True},
                                       "oracle": {"ms": 12, "end_to_end": False},
-                                      "via:de-office": {"ms": 61, "loss_pct": 0, "end_to_end": True, "blocked": "warpOnTunnel"}}}}
+                                      "via:de-office": {"ms": 61, "loss_pct": 0, "end_to_end": True, "blocked": "layerOnTunnel"}}}}
     t = cli.roads_table(s)
     assert " * via:de-office" in t and "inside" in t and "61 ms, loss 0%" in t and "unavailable" in t, t
     assert "12 ms to first hop" in t and "112 ms, loss 4%" in t, t
     assert "inside" in cli.line({**s, "exit": "de-home", "active": "de-home", "health": "working"})
 
+
+
+def test_status_line_names_the_layer_and_both_speeds():
+    info = {"selection": {"exit": "de-home", "road": "oracle", "layer": "layer-mullvad", "warp": True},
+            "mtu": 1396, "loss_pct": 0, "upload_kbps": 550, "upload_ok": True, "download_kbps": 2100}
+    s = core.combine({"layer-mullvad": "Connected"}, {}, info)
+    assert cli.line(s).startswith("DE Home by oracle, mullvad on top (app) · working"), cli.line(s)
+    assert "upload 550 KB/s, download 2.1 MB/s" in cli.line(s), cli.line(s)
+    assert cli.rate(999) == "999 KB/s" and cli.rate(12400) == "12 MB/s"
+
+
+def test_layers_resolve_like_the_app():
+    have = [{"name": "warp"}, {"name": "warp-jp"}, {"name": "layer-mullvad"}]
+    assert core.resolve_layer("mullvad", have) == "layer-mullvad"
+    assert core.resolve_layer("WARP", have) == "warp"
+    assert core.resolve_layer("warp-jp", have) == "warp-jp"
+    assert core.resolve_layer("无", have) == "off"
+    try:
+        core.resolve_layer("proton", have)
+        raise AssertionError("accepted proton")
+    except ValueError:
+        pass
+    assert [core.is_layer(n) for n in ("warp", "warp-jp", "layer-x", "layer-", "de-home")] == [True, True, True, False, False]
+
+
+def test_layer_select_sends_layer_and_warp_alias_maps_to_it():
+    sent = []
+    run, status = core._run, core.app_status
+    core._run = lambda cmd, timeout=10: sent.append(cmd) or (0, "")
+    core.app_status = lambda: {"roads": {"de-home": ["direct", "oracle"]}, "layers": [{"name": "warp"}, {"name": "layer-mullvad"}],
+                               "selection": {"exit": "de-home", "road": "oracle", "layer": "off"}}
+    wait, st = core._wait, core.status
+    core._wait = lambda pred, secs: True
+    core.status = lambda: {}
+    try:
+        core.select(layer="mullvad")
+        core.select(warp=True)
+        core.select(warp=False)
+        try:
+            core.select(layer="proton")
+            raise AssertionError("accepted proton")
+        except ValueError:
+            pass
+    finally:
+        core._run, core.app_status, core._wait, core.status = run, status, wait, st
+    urls = [c[-1] for c in sent]
+    assert urls == ["dragonleap://select?layer=layer-mullvad", "dragonleap://select?layer=warp", "dragonleap://select?layer=off"], urls
+
+
+def test_layers_table_marks_the_one_on_and_blocked_ones():
+    s = {"selection": {"exit": "de-home", "road": "oracle", "layer": "warp"},
+         "layers": [{"name": "warp", "label": "WARP", "ms": 71, "end_to_end": True, "loss_pct": 0, "upload_kbps": 1900, "download_kbps": 5200},
+                    {"name": "layer-mullvad", "label": "mullvad", "ms": 164, "end_to_end": False, "blocked": "layerOnTunnel"}]}
+    t = cli.layers_table(s)
+    assert "   off" in t and " * warp" in t and "71 ms, loss 0%, up 1.9 MB/s, down 5.2 MB/s" in t, t
+    assert "164 ms to its front door" in t and "unavailable: layerOnTunnel" in t, t
+    assert cli.line({**s, "exit": "warp", "active": "warp", "health": "working", "engine": "app"}).startswith("DE Home by oracle, WARP on top")
 
 if __name__ == "__main__":
     failed = 0

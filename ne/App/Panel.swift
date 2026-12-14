@@ -1,6 +1,6 @@
 // The menu bar panel: a switch for on/off, then three separate choices (Selection.swift): the exit
-// (where traffic comes out), the road (straight, or by a relay), and WARP (a layer carried inside the
-// exit). A card asks (never acts) when the current exit stops working. Modelled on the macOS Wi-Fi menu.
+// (where traffic comes out), the road (straight, or by a relay), and 外罩 (an optional layer such as
+// WARP, carried inside the exit; one of any number set up). A card asks (never acts) when the current exit stops working. Modelled on the macOS Wi-Fi menu.
 import SwiftUI
 
 /// Lucky red and imperial gold, not system blue.
@@ -35,6 +35,8 @@ final class PanelModel: ObservableObject {
     var selectionOverride: Selection?
     /// Snapshot only: AppKit controls draw grey offscreen, so draw lookalikes instead.
     var snapshotting = false
+    /// The 外罩 chooser is open (it folds to one line; Snapshot opens it).
+    @Published var layersOpen = false
     var health: String { healthOverride ?? demo?.health ?? engine.health }
 
     init(engine: Engine, installer: ExtensionInstaller, advisor: Advisor) {
@@ -49,7 +51,7 @@ final class PanelModel: ObservableObject {
     }
 
     var isOn: Bool { choice != "none" }
-    /// The exit, road and WARP as the panel shows them.
+    /// The exit, road and layer as the panel shows them.
     var sel: Selection { selectionOverride ?? demo.map { Routes.decompose(choice: $0.choice, vias: $0.vias, exits: $0.exits) } ?? engine.selection }
     /// The exit row that is lit (a destination, never a relay copy or WARP).
     var current: String? { isOn ? sel.exit : nil }
@@ -70,18 +72,55 @@ final class PanelModel: ObservableObject {
     var family: [String: String] { demo != nil ? [:] : engine.family }
     func via(_ exit: String) -> String? { demo != nil ? demo?.vias[exit] : engine.via(exit) }
     func lastWorked(_ name: String) -> Date? { demo != nil ? demo?.lastWorked[name] : engine.lastWorked(name) }
-    var hasWarp: Bool { Routes.layer(exits) != nil }
+    /// Every layer set up (WARP, others added with dragonctl layer add).
+    var layers: [String] { Routes.layers(exits) }
     /// A road's numbers (Snapshot can stand in made-up ones).
     func roadMeasure(exit: String, road: String) -> Engine.RoadMeasure {
         if let fake = measureOverride?(exit, road) { return fake }
-        return demo?.measures["\(exit)|\(road)"] ?? engine.measure(exit: exit, road: road, warp: sel.warp)
+        guard let d = demo else { return engine.measure(exit: exit, road: road, layer: sel.layer) }
+        var r = d.measures["\(exit)|\(road)"] ?? Engine.RoadMeasure()
+        r.block = Routes.block(exit: exit, road: road, layer: sel.layer, exits: exits)
+        return r
+    }
+    /// A layer's numbers on top of the chosen exit and road, and why it can't go on (if so).
+    func layerMeasure(_ layer: String) -> Engine.RoadMeasure {
+        guard let d = demo else { return engine.measure(layer: layer, exit: sel.exit, road: sel.road) }
+        var r = d.measures["layer|\(layer)"] ?? Engine.RoadMeasure()
+        if r.ms == nil { r.ms = d.pathMs[layer] }
+        r.block = Routes.block(layer: layer, exit: sel.exit, road: sel.road, exits: exits)
+        return r
+    }
+    /// "warp" -> "WARP", "layer-mullvad" -> "mullvad".
+    func layerName(_ layer: String) -> String { Routes.layerLabel(layer) }
+    /// Who sites see with this layer on.
+    func layerFace(_ layer: String) -> String {
+        layer == "warp" || layer.hasPrefix("warp-") ? "Cloudflare" : "「\(layerName(layer))」"
+    }
+    /// One line under a layer: who sites see, or why it can't go on now.
+    func layerNote(_ layer: String?, block: Block?) -> String {
+        let exit = sel.exit.map(short) ?? "出口"
+        switch block {
+        case .layerOnTunnel?: return "这条路已是隧道套隧道，再罩一层就是三层，龙不做。换直达或中转的路再罩。"
+        case .noSuchLayer?: return "没有设好，dragonctl layers 看看"
+        default: break
+        }
+        guard let layer else { return "网站看到的是\(exit)的地址" }
+        return "网站看到的是 \(layerFace(layer)) 的地址，不是\(exit)的；多绕一层，会慢一点"
+    }
+    /// The numbers under a measured road or layer: "丢包 0% · 上行 550 KB/s · 下行 2.1 MB/s".
+    func speeds(loss: Int?, up: Int?, down: Int?) -> String {
+        var parts: [String] = []
+        if let loss { parts.append("丢包 \(loss)%") }
+        if let up { parts.append("上行 \(PacketPolicy.rate(up))") }
+        if let down { parts.append("下行 \(PacketPolicy.rate(down))") }
+        return parts.joined(separator: " · ")
     }
     var measureOverride: ((String, String) -> Engine.RoadMeasure?)?
     /// One line under a road: what kind of road it is, or why it can't be used now.
     func roadNote(exit: String, road: String, block: Block?) -> String {
         switch block {
-        case .warpOnTunnel?: return "开着 WARP 时不能用：会套三层"
-        case .missing?, .carrierIsExit?: return "\(short(exit))没有这条路"
+        case .layerOnTunnel?: return "罩着\(sel.layer.map(layerName) ?? "外罩")时不能用：会套三层"
+        case .missing?, .carrierIsExit?, .noSuchLayer?: return "\(short(exit))没有这条路"
         case nil: break
         }
         switch Routes.hops(road).first {
@@ -103,19 +142,20 @@ final class PanelModel: ObservableObject {
         roads(exit).compactMap { lastWorked(Routes.manager(exit: exit, road: $0, exits: exits)) }.max()
     }
 
-    /// Pick another exit: its last road, WARP as it is.
+    /// Pick another exit: its last road, the layer as it is.
     func pick(_ exit: String) {
-        select(Selection(exit: exit, road: Routes.road(for: exit, remembered: (demo != nil ? [:] : engine.rememberedRoads), exits: exits), warp: sel.warp))
+        select(Selection(exit: exit, road: Routes.road(for: exit, remembered: (demo != nil ? [:] : engine.rememberedRoads), exits: exits), layer: sel.layer))
     }
     func pick(road: String) { var s = sel; s.road = road; select(s) }
-    func pick(warp: Bool) { var s = sel; s.warp = warp; select(s) }
+    /// A layer, or nil for none. Folds the chooser again.
+    func pick(layer: String?) { var s = sel; s.layer = layer; layersOpen = false; select(s) }
 
     /// The journey, station by station: 此地 → 甲骨文 → 家 → WARP → 网站.
     var stations: [(name: String, lit: Bool)] {
         Routes.stations(sel).map { st -> (name: String, lit: Bool) in
             if st == "here" { return ("此地", false) }
             if st == "site" { return ("网站", false) }
-            if st == "warp" { return ("WARP", false) }
+            if st.hasPrefix("layer:") { return ("罩 " + layerName(String(st.dropFirst(6))), false) }
             if st.hasPrefix("road:") { return (roadName(String(st.dropFirst(5))), false) }
             if st.hasPrefix("carrier:") { return (short(String(st.dropFirst(8))), false) }
             return (short(String(st.dropFirst(5))), true)
@@ -125,8 +165,8 @@ final class PanelModel: ObservableObject {
     func short(_ exit: String) -> String { label(exit).split(separator: "·").last.map(String.init) ?? label(exit) }
     /// What it is now, in a few words: "德国·家（经甲骨文），罩 WARP".
     var place: String {
-        guard let e = sel.exit else { return sel.warp ? "WARP" : "" }
-        return label(e) + (sel.road == Selection.direct ? "" : "（经\(roadName(sel.road))）") + (sel.warp ? "，罩 WARP" : "")
+        guard let e = sel.exit else { return sel.layer.map(layerName) ?? "" }
+        return label(e) + (sel.road == Selection.direct ? "" : "（经\(roadName(sel.road))）") + (sel.layer.map { "，罩 \(layerName($0))" } ?? "")
     }
 
     /// The exit the switch turns on: the last one used, else the first.
@@ -140,7 +180,7 @@ final class PanelModel: ObservableObject {
         switch (isOn, health) {
         case (_, "offline"): return "没网，龙飞不起来"
         case (false, _): return "龙在打盹"
-        case (true, "working"): return "经\(sel.exit.map(label) ?? place)，腾云驾雾"   // the road and WARP are on the journey line
+        case (true, "working"): return "经\(sel.exit.map(label) ?? place)，腾云驾雾"   // the road and layer are on the journey line
         case (true, "connecting"): return "正在飞往\(place)…"
         default: return "\(place)的门关了"
         }
@@ -156,7 +196,7 @@ final class PanelModel: ObservableObject {
         switch health {
         case "working":
             if let q = quality, q.lossPct >= 5 {
-                return "能用，但这条路丢包 \(q.lossPct)%：大文件上传会慢。" + (q.uploadKBps.map { "上传约 \($0) KB/s。" } ?? "")
+                return "能用，但这条路丢包 \(q.lossPct)%：大文件上传会慢。" + (q.uploadKBps.map { "上行约 \(PacketPolicy.rate($0))。" } ?? "")
             }
             if let road = pathMs[carrier], road >= 250 {
                 return "能用，但今天路慢：光到\(label(carrier))就要 \(road) 毫秒，不怪隧道。"
@@ -183,7 +223,7 @@ final class PanelModel: ObservableObject {
         }
     }
 
-    /// The configuration packets leave this Mac in: the exit by its road (WARP rides inside it).
+    /// The configuration packets leave this Mac in: the exit by its road (a layer rides inside it).
     var carrier: String { sel.exit.map { Routes.manager(exit: $0, road: sel.road, exits: exits) } ?? running }
 
     func rowDetail(_ name: String) -> String {
@@ -195,7 +235,7 @@ final class PanelModel: ObservableObject {
                 if family[name] == "IPv6" { first += " · IPv6" }
                 var more: [String] = []
                 if let q = quality {
-                    more.append("丢包 \(q.lossPct)%" + (q.uploadKBps.map { " · 上传 \($0) KB/s" } ?? ""))
+                    more.append(speeds(loss: q.lossPct, up: q.uploadKBps, down: q.downloadKBps))
                 }
                 if let d = demo { more.append("包 \(d.mtu) 字节，刚测") }
                 else if let m = engine.manager(running) {
@@ -206,7 +246,7 @@ final class PanelModel: ObservableObject {
                     }
                     more.append(pk)
                 }
-                return more.isEmpty ? first : first + "\n" + more.joined(separator: " · ")
+                return ([first] + more).joined(separator: "\n")   // speeds, then the packet size: each its own line, nothing cut
             case "connecting": return "连接中…"
             default: return detail.isEmpty ? "没有回应" : sentence(detail)
             }
@@ -217,7 +257,7 @@ final class PanelModel: ObservableObject {
         return "上次可用：" + ago(t) + road
     }
 
-    /// The current exit's loss and upload on this network (PacketSize), if measured.
+    /// The current exit's loss, upload and download on this network (PacketSize), if measured.
     var quality: PacketSize.Quality? { demo != nil ? demo?.quality : engine.packets.quality(exit: engine.routeKey(running), network: engine.packetNetwork) }
 
     func rowHealth(_ name: String) -> Color {
@@ -255,7 +295,7 @@ struct PanelView: View {
                 ForEach(m.destinations, id: \.self) { name in exitRow(name) }
                 if m.isOn, m.sel.exit != nil {
                     if m.roads(m.sel.exit ?? "").count > 1 { roadControl }
-                    if m.hasWarp { warpControl }
+                    if !m.layers.isEmpty { layerControl }
                 }
             }
             HStack(spacing: 6) {
@@ -381,30 +421,83 @@ struct PanelView: View {
         .accessibilityLabel((road == Selection.direct ? "直达" : "经\(roadName(road))") + (on ? "，当前" : "") + "，" + m.roadNote(exit: exit, road: road, block: q.block))
     }
 
-    /// WARP 外罩: Cloudflare's WARP carried inside the chosen exit (one tunnel stack the app builds).
-    private var warpControl: some View {
-        let exit = m.sel.exit.map(m.short) ?? "出口"
-        let tunnelRoad = Routes.carrier(m.sel.road) != nil && !m.sel.warp
-        return HStack(alignment: .center, spacing: 9) {
-            Text("罩").font(.system(size: 11, weight: .bold, design: .serif))
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(m.sel.warp ? Theme.gold.opacity(0.85) : Color.secondary.opacity(0.18)))
-                .foregroundStyle(m.sel.warp ? Theme.red : .primary)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("WARP 外罩").font(.system(size: 13, weight: m.sel.warp ? .semibold : .regular))
-                Text(tunnelRoad ? "这条路已是隧道套隧道，再罩 WARP 就是三层，龙不做。换直达或中转的路再开。" : m.sel.warp ? "网站看到的是 Cloudflare，不是\(exit)的地址。经\(exit)再进 WARP，会慢一点。"
-                                : "打开后网站看到 Cloudflare 的地址，不是\(exit)的。")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    /// 外罩: an optional layer (WARP, or any other set up) carried inside the chosen exit. Folded, one line
+    /// says which; open, one row per layer like the 路 list, so it keeps working with many.
+    private var layerControl: some View {
+        let on = m.sel.layer
+        return VStack(alignment: .leading, spacing: 2) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { m.layersOpen.toggle() } } label: {
+                HStack(spacing: 5) {
+                    Text("外罩").font(.system(size: 11, weight: .semibold, design: .serif)).foregroundStyle(Theme.ink)
+                    Text("出口之外，再罩一层").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Text(on.map(m.layerName) ?? "无").font(.system(size: 11, weight: on == nil ? .regular : .semibold))
+                        .foregroundStyle(on == nil ? .secondary : .primary)
+                    Image(systemName: m.layersOpen ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 6).padding(.bottom, 2)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if m.snapshotting { SnapSwitch(on: m.sel.warp) } else {
-                Toggle("", isOn: Binding(get: { m.sel.warp }, set: { m.pick(warp: $0) }))
-                    .toggleStyle(.switch).labelsHidden().controlSize(.mini).tint(Theme.red)
-                    .disabled(m.busy || tunnelRoad)
+            .buttonStyle(.plain)
+            .accessibilityLabel("外罩：" + (on.map(m.layerName) ?? "无") + (m.layersOpen ? "，已展开" : "，点按展开"))
+            if m.layersOpen {
+                VStack(spacing: 1) {
+                    layerRow(nil)
+                    ForEach(m.layers, id: \.self) { l in layerRow(l) }
+                }
+                .padding(2)
+                .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.10)))
+                .padding(.horizontal, 4)
             }
         }
-        .padding(.horizontal, 6).padding(.top, 8)
-        .help("WARP 不是另一个出口：它套在\(exit)里面走，一条隧道里再包一层，由龙统一管理。")
+        .padding(.top, 8)
+        .help("外罩不是另一个出口：它套在出口里面走，一条隧道里再包一层，由龙统一管理。")
+    }
+
+    /// One layer (nil: none). The seal says 罩 or 无; numbers are from the last time it ran on this exit and road.
+    private func layerRow(_ layer: String?) -> some View {
+        let q = layer.map(m.layerMeasure) ?? Engine.RoadMeasure()
+        let on = layer == m.sel.layer, ok = q.block == nil
+        let numbers = m.speeds(loss: q.loss, up: q.upload, down: q.download)
+        return Button { if ok && !on { m.pick(layer: layer) } } label: {
+            HStack(alignment: .center, spacing: 8) {
+                Text(layer == nil ? "无" : "罩")
+                    .font(.system(size: 10.5, weight: .bold, design: .serif))
+                    .frame(width: 20, height: 20)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(on ? Theme.red.opacity(0.85) : Color.secondary.opacity(0.16)))
+                    .foregroundStyle(on ? Theme.gold : .secondary)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(layer.map(m.layerName) ?? "不罩").font(.system(size: 12, weight: on ? .semibold : .regular))
+                    Text(m.layerNote(layer, block: q.block))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !numbers.isEmpty, ok {
+                        Text(numbers).font(.system(size: 9.5).monospacedDigit()).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if layer != nil {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text(q.ms.map { "\($0) 毫秒" } ?? "未测")
+                            .font(.system(size: 11, weight: on ? .semibold : .regular).monospacedDigit())
+                            .foregroundStyle(q.ms == nil ? .tertiary : .primary)
+                        if q.ms != nil, !q.endToEnd { Text("到第一站").font(.system(size: 9.5)).foregroundStyle(.tertiary) }
+                    }
+                }
+            }
+            .padding(.horizontal, 6).padding(.vertical, 4)
+            .foregroundStyle(ok ? .primary : .tertiary)
+            .opacity(ok ? 1 : 0.6)
+            .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color(nsColor: .controlColor) : .clear)
+                .shadow(color: .black.opacity(on ? 0.18 : 0), radius: 0.8, y: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? Theme.ink.opacity(0.55) : .clear, lineWidth: 0.8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!ok || m.busy)
+        .accessibilityLabel((layer.map(m.layerName) ?? "不罩") + (on ? "，当前" : "") + "，" + m.layerNote(layer, block: q.block))
     }
 
     private func banner(_ text: String) -> some View {

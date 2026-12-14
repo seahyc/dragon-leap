@@ -1,4 +1,4 @@
-// Three separate choices (exit, road, WARP) on top of what the engine runs: one tunnel configuration (the
+// Three separate choices (exit, road, layer) on top of what the engine runs: one tunnel configuration (the
 // "exit" default) plus the "via" table. Pure functions, tested on their own (tests/swift/SelectionTests.swift).
 //
 //   出口 exit  where traffic comes out: de-home, de-office
@@ -10,16 +10,23 @@
 //                      road "via:de-office" = de-home inside the de-office tunnel.
 //              Any other exit can carry an exit; relays exist only where one was added. Today a road has
 //              at most one hop; the type allows more, the engine runs one level.
-//   WARP       a layer: the WARP tunnel carried inside the chosen exit, so sites see Cloudflare. Not
-//              with a tunnel road: that would be three tunnels deep (WARP in home in office), which the
-//              engine refuses (one level of carrying), so the panel says why instead of trying.
+//   外罩 layer  optional, one at most, from a registry of layers: any WireGuard configuration registered
+//              as a layer (WARP today; another provider, another WARP account or region, your own server
+//              later). It runs carried inside the chosen exit and road, so sites see the layer's address.
+//              A configuration is a layer by name: "layer-<name>" (dragonctl layer add), or the original
+//              "warp" / "warp-<x>", so existing setups need no migration. Layers never show as exits.
+//              Not with a tunnel road: that would be three tunnels deep (layer in home in office), which
+//              the engine refuses (one level of carrying), so the panel says why instead of trying.
+//              Never switched on automatically.
 import Foundation
 
 struct Selection: Equatable {
-    var exit: String?        // nil = off (or WARP on its own, see warp)
+    var exit: String?        // nil = off (or a layer on its own, see layer)
     var road: String = Selection.direct
-    var warp: Bool = false
+    var layer: String? = nil // a layer configuration's name, nil = no 外罩
     static let direct = "direct"
+    /// Older callers and the status file: is any layer on?
+    var warp: Bool { layer != nil }
 }
 
 enum Hop: Equatable {
@@ -30,15 +37,47 @@ enum Hop: Equatable {
 /// Why a road (or WARP) can't be used with the rest of a selection right now.
 enum Block: Equatable {
     case missing             // the exit has no such road (relay not added for it, carrier gone)
-    case warpOnTunnel        // WARP inside an exit inside another exit: three deep
+    case layerOnTunnel       // a layer inside an exit inside another exit: three deep
+    case noSuchLayer         // the layer isn't set up (removed, or a typo)
     case carrierIsExit       // an exit can't carry itself
 }
 
 enum Routes {
     static let tunnelPrefix = "via:"
 
+    static let layerPrefix = "layer-"
+
     /// Configurations that are layers rather than exits.
-    static func isLayer(_ name: String) -> Bool { name == "warp" || name.hasPrefix("warp-") }
+    static func isLayer(_ name: String) -> Bool {
+        name == "warp" || name.hasPrefix("warp-") || (name.hasPrefix(layerPrefix) && name.count > layerPrefix.count)
+    }
+
+    /// Every layer set up, in a stable order (WARP first, as the one most people have).
+    static func layers(_ exits: [String]) -> [String] {
+        exits.filter(isLayer).sorted { a, b in
+            let wa = a == "warp" || a.hasPrefix("warp-"), wb = b == "warp" || b.hasPrefix("warp-")
+            return wa != wb ? wa : a < b
+        }
+    }
+
+    /// A layer's name for people: "warp" -> "WARP", "warp-jp" -> "WARP jp", "layer-mullvad" -> "mullvad".
+    static func layerLabel(_ name: String) -> String {
+        if name == "warp" { return "WARP" }
+        if name.hasPrefix("warp-") { return "WARP " + name.dropFirst(5) }
+        if name.hasPrefix(layerPrefix) { return String(name.dropFirst(layerPrefix.count)) }
+        return name
+    }
+
+    /// What a person or agent typed -> a layer's configuration name, nil if none matches.
+    /// "off"/"none"/"无" are handled by the caller (they mean no layer).
+    static func resolve(layer typed: String, exits: [String]) -> String? {
+        let all = layers(exits)
+        if all.contains(typed) { return typed }
+        if all.contains(layerPrefix + typed) { return layerPrefix + typed }
+        let t = typed.lowercased()
+        let byLabel = all.filter { layerLabel($0).lowercased() == t }
+        return byLabel.count == 1 ? byLabel[0] : nil
+    }
 
     /// "de-home-oracle" -> ("de-home", "oracle") when de-home exists; anything else is its own exit, straight.
     static func split(_ name: String, exits: [String]) -> (exit: String, road: String) {
@@ -93,15 +132,24 @@ enum Routes {
         return byWord.count == 1 ? tunnelRoad(through: byWord[0]) : nil
     }
 
-    /// Why this road can't be used now (nil = it can).
-    static func block(exit: String, road: String, warp: Bool, exits: [String]) -> Block? {
+    /// Why this road (with this layer, if any) can't be used now (nil = it can).
+    static func block(exit: String, road: String, layer: String?, exits: [String]) -> Block? {
+        if let layer, !layers(exits).contains(layer) { return .noSuchLayer }
         if let c = carrier(road) {
             if c == exit { return .carrierIsExit }
             if !destinations(exits).contains(c) { return .missing }
-            if warp { return .warpOnTunnel }
+            if layer != nil { return .layerOnTunnel }
             return nil
         }
         return roads(exit, exits: exits).contains(road) ? nil : .missing
+    }
+
+    /// Why a layer can't go on top of this exit and road (nil = it can). Off is always fine.
+    static func block(layer: String?, exit: String?, road: String, exits: [String]) -> Block? {
+        guard let layer else { return nil }
+        if !layers(exits).contains(layer) { return .noSuchLayer }
+        if exit != nil, carrier(road) != nil { return .layerOnTunnel }
+        return nil
     }
 
     /// The configuration that runs for an exit by a road: the relay copy, else the exit itself (a tunnel
@@ -111,28 +159,28 @@ enum Routes {
         return carrier(road) == nil && road != Selection.direct && exits.contains(copy) ? copy : exit
     }
 
-    /// The key loss and upload for this exit and road are kept under (PacketPolicy.routeKey's shape).
-    static func qualityKey(exit: String, road: String, exits: [String]) -> String {
+    /// The key loss and upload for this exit, road and layer are kept under (PacketPolicy.routeKey's
+    /// shape: what runs, ">" what carries it).
+    static func qualityKey(exit: String, road: String, layer: String? = nil, exits: [String]) -> String {
+        if let layer { return "\(layer)>\(manager(exit: exit, road: road, exits: exits))" }
         if let c = carrier(road) { return "\(exit)>\(c)" }
         return manager(exit: exit, road: road, exits: exits)
     }
-
-    static func layer(_ exits: [String]) -> String? { exits.first(where: isLayer) }
 
     /// What the engine runs now -> the three choices.
     static func decompose(choice: String, vias: [String: String], exits: [String]) -> Selection {
         guard choice != "none", exits.contains(choice) else { return Selection(exit: nil) }
         if isLayer(choice) {
-            guard let inner = vias[choice], exits.contains(inner) else { return Selection(exit: nil, warp: true) }
+            guard let inner = vias[choice], exits.contains(inner) else { return Selection(exit: nil, layer: choice) }
             let s = split(inner, exits: exits)
-            if s.road == Selection.direct, let c = vias[inner] { return Selection(exit: s.exit, road: tunnelRoad(through: c), warp: true) }
-            return Selection(exit: s.exit, road: s.road, warp: true)
+            if s.road == Selection.direct, let c = vias[inner] { return Selection(exit: s.exit, road: tunnelRoad(through: c), layer: choice) }
+            return Selection(exit: s.exit, road: s.road, layer: choice)
         }
         let s = split(choice, exits: exits)
         if s.road == Selection.direct, let c = vias[choice], exits.contains(c) {
-            return Selection(exit: s.exit, road: tunnelRoad(through: c), warp: false)
+            return Selection(exit: s.exit, road: tunnelRoad(through: c))
         }
-        return Selection(exit: s.exit, road: s.road, warp: false)
+        return Selection(exit: s.exit, road: s.road)
     }
 
     struct Plan: Equatable {
@@ -141,18 +189,18 @@ enum Routes {
     }
 
     /// The three choices -> what to run and who carries whom. nil when the combination isn't allowed
-    /// (see block). Only the chosen exit and the WARP layer ever carry or get carried, so stale entries
+    /// (see block). Only the chosen exit and the chosen layer ever carry or get carried, so stale entries
     /// from earlier choices can't block this one.
     static func compose(_ sel: Selection, exits: [String]) -> Plan? {
-        let layer = layer(exits)
+        if let layer = sel.layer, !layers(exits).contains(layer) { return nil }
         guard let exit = sel.exit, exits.contains(exit) else {
-            return Plan(choice: sel.warp && layer != nil ? layer! : "none", vias: [:])
+            return Plan(choice: sel.layer ?? "none", vias: [:])
         }
-        if block(exit: exit, road: sel.road, warp: sel.warp && layer != nil, exits: exits) != nil { return nil }
+        if block(exit: exit, road: sel.road, layer: sel.layer, exits: exits) != nil { return nil }
         let inner = manager(exit: exit, road: sel.road, exits: exits)
         var vias: [String: String] = [:]
         if let c = carrier(sel.road), destinations(exits).contains(c), c != exit { vias[inner] = c }
-        if sel.warp, let layer { vias[layer] = inner; return Plan(choice: layer, vias: vias) }
+        if let layer = sel.layer { vias[layer] = inner; return Plan(choice: layer, vias: vias) }
         return Plan(choice: inner, vias: vias)
     }
 
@@ -162,9 +210,9 @@ enum Routes {
         return r
     }
 
-    /// The panel's journey: 此地 → (hops) → exit → (WARP) → 网站, as stations.
+    /// The panel's journey: 此地 → (hops) → exit → (layer) → 网站, as stations.
     static func stations(_ sel: Selection) -> [String] {
-        guard let exit = sel.exit else { return sel.warp ? ["here", "warp", "site"] : ["here", "site"] }
+        guard let exit = sel.exit else { return sel.layer.map { ["here", "layer:\($0)", "site"] } ?? ["here", "site"] }
         var out = ["here"]
         for hop in hops(sel.road) {
             switch hop {
@@ -173,7 +221,7 @@ enum Routes {
             }
         }
         out.append("exit:\(exit)")
-        if sel.warp { out.append("warp") }
+        if let l = sel.layer { out.append("layer:\(l)") }
         out.append("site")
         return out
     }

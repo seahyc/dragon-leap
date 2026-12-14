@@ -81,9 +81,9 @@ def combine(app, sites=None, app_info=None):
             "detail": "" if st == "Connected" else f"{name}: {st.lower()}",
             "latency_ms": app_info.get("latency_ms"),
             "via": (app_info.get("vias") or {}).get(name),
-            **{k: app_info[k] for k in ("selection", "roads", "road_quality") if k in app_info},
+            **{k: app_info[k] for k in ("selection", "roads", "road_quality", "layers") if k in app_info},
             "path_ms": (app_info.get("path_ms") or {}).get(name),
-            **{k: app_info[k] for k in ("mtu", "mtu_manual", "mtu_checked_epoch", "mtu_next", "loss_pct", "upload_kbps", "upload_ok") if k in app_info},
+            **{k: app_info[k] for k in ("mtu", "mtu_manual", "mtu_checked_epoch", "mtu_next", "loss_pct", "upload_kbps", "upload_ok", "download_kbps") if k in app_info},
             "sites": site_state, "updated_epoch": app_info.get("updated_epoch", 0)}
 
 
@@ -174,8 +174,60 @@ def network():
 
 
 def selection():
-    """{"exit", "road", "warp"} as the app last reported it."""
-    return app_status().get("selection") or {"exit": "none", "road": "direct", "warp": False}
+    """{"exit", "road", "layer", "warp"} as the app last reported it (layer "off" = none; warp = any layer on)."""
+    sel = app_status().get("selection") or {"exit": "none", "road": "direct", "warp": False}
+    sel.setdefault("layer", "warp" if sel.get("warp") else "off")   # an older app
+    return sel
+
+
+LAYER_PREFIX = "layer-"
+OFF = ("off", "none", "无", "")
+
+
+def is_layer(name):
+    """A configuration that is a layer, not an exit (Routes.isLayer)."""
+    return name == "warp" or name.startswith("warp-") or (name.startswith(LAYER_PREFIX) and len(name) > len(LAYER_PREFIX))
+
+
+def layer_label(name):
+    if name == "warp":
+        return "WARP"
+    if name.startswith("warp-"):
+        return "WARP " + name[5:]
+    return name[len(LAYER_PREFIX):] if name.startswith(LAYER_PREFIX) else name
+
+
+def layers():
+    """[{"name", "label", "ms", "loss_pct", "upload_kbps", "download_kbps", "blocked", ...}] for every layer set up,
+    measured on top of the chosen exit and road (from the app; instant)."""
+    st = app_status()
+    if "layers" in st:
+        return st["layers"]
+    return [{"name": n, "label": layer_label(n)} for n in sorted(app_configs()) if is_layer(n)]
+
+
+def resolve_layer(typed, have=None):
+    """What a person typed -> a layer's configuration name, or "off" (Routes.resolve(layer:)). Raises if none matches."""
+    if typed in OFF:
+        return "off"
+    names = [x["name"] for x in (layers() if have is None else have)]
+    if typed in names:
+        return typed
+    if LAYER_PREFIX + typed in names:
+        return LAYER_PREFIX + typed
+    by_label = [n for n in names if layer_label(n).lower() == typed.lower()]
+    if len(by_label) == 1:
+        return by_label[0]
+    raise ValueError(f"no layer {typed} (have: {' '.join(names) or 'none'}; add one with dragonctl layer add)")
+
+
+def add_layer(name, conf):
+    """Register a WireGuard config as a layer (WARP, another provider, your own server): it is stored as
+    layer-<name>, never shows as an exit, and is never switched on by itself."""
+    if not re.fullmatch(r"[a-z0-9]{1,9}", name):
+        raise ValueError("layer name: a-z 0-9, up to 9, no dashes")
+    add(LAYER_PREFIX + name, conf)
+    return LAYER_PREFIX + name
 
 
 def roads():
@@ -224,8 +276,13 @@ def add_relay(name, endpoint, exit):
     return out
 
 
-def select(exit=None, road=None, warp=None):
-    """Change any of exit, road and WARP (None = leave it). One reconnect; returns the new status."""
+def select(exit=None, road=None, warp=None, layer=None):
+    """Change any of exit, road and layer (None = leave it; layer "off" = none). warp=True/False is the older
+    switch (WARP on / no layer). One reconnect; returns the new status."""
+    if warp is not None and layer is None:
+        layer = "warp" if warp else "off"
+    if layer is not None:
+        layer = resolve_layer(layer)
     q = {}
     have = roads()
     if exit is not None:
@@ -239,17 +296,17 @@ def select(exit=None, road=None, warp=None):
         if have:
             road = resolve_road(target, road, have)
         q["road"] = road
-    if warp is not None:
-        q["warp"] = "1" if warp else "0"
+    if layer is not None:
+        q["layer"] = layer
     _run(["open", "-g", "dragonleap://select?" + urlencode(q)], timeout=10)
 
     def done():
         sel = app_status().get("selection") or {}
         ok = all(sel.get(k) == v for k, v in (("exit", exit), ("road", road)) if v is not None)
-        if warp is not None:
-            ok = ok and bool(sel.get("warp")) == warp
+        if layer is not None:
+            ok = ok and sel.get("layer", "warp" if sel.get("warp") else "off") == layer
         st = app_exits()
-        on = sel.get("exit") != "none" or sel.get("warp")
+        on = sel.get("exit") != "none" or sel.get("layer", "off") != "off"
         return ok and (any(v == "Connected" for v in st.values()) if on else True)
     _wait(done, 15)
     return status()

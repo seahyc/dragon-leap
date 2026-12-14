@@ -36,6 +36,8 @@ final class PacketSize {
         var uploadOK: Bool?
         var uploadAt: Double?
         var lossAtUpload: Int?      // loss when that upload ran: a big change means measure again
+        var downloadKBps: Int?      // from the last 5 MB download, run with the upload
+        var downloadAt: Double?
         var measured: Double
     }
     struct State: Codable {
@@ -150,10 +152,14 @@ final class PacketSize {
             let (sample, rtt) = Self.loss(host, count: full ? 20 : 6)
             let lossNow = full ? sample : PacketPolicy.blendLoss(old: oq?.lossPct, sample: sample)
             var nq = Quality(lossPct: lossNow, rttMs: rtt ?? oq?.rttMs, uploadKBps: oq?.uploadKBps, uploadOK: oq?.uploadOK,
-                             uploadAt: oq?.uploadAt, lossAtUpload: oq?.lossAtUpload, measured: now)
-            if PacketPolicy.uploadDue(now: now, uploadAt: oq?.uploadAt, lossAtUpload: oq?.lossAtUpload, loss: lossNow, metered: metered) {
+                             uploadAt: oq?.uploadAt, lossAtUpload: oq?.lossAtUpload,
+                             downloadKBps: oq?.downloadKBps, downloadAt: oq?.downloadAt, measured: now)
+            // the 5 MB download rides the same rule (and the same throw-away if the exit changes meanwhile)
+            if PacketPolicy.uploadDue(now: now, uploadAt: oq?.uploadAt, lossAtUpload: oq?.lossAtUpload, loss: lossNow, metered: metered)
+                || PacketPolicy.downloadMissing(uploadAt: oq?.uploadAt, downloadAt: oq?.downloadAt, metered: metered) {
                 let (ok, kbps) = Self.upload()
                 nq.uploadOK = ok; nq.uploadKBps = kbps; nq.uploadAt = now; nq.lossAtUpload = lossNow
+                nq.downloadKBps = Self.download(); nq.downloadAt = now
             }
             q = nq
             DispatchQueue.main.async {
@@ -211,6 +217,15 @@ final class PacketSize {
             }
         }
         return (loss, rtt)
+    }
+
+    /// Download 5 MB through the tunnel (at most 40 s): how fast (KB/s), nil if it failed.
+    static func download() -> Int? {
+        let out = Engine.run("/usr/bin/curl", ["-s", "-o", "/dev/null", "-m", "40", "-w", "%{http_code} %{size_download} %{time_total}",
+                                               "https://speed.cloudflare.com/__down?bytes=\(PacketPolicy.downloadBytes)"])
+        let f = out.split(separator: " ")
+        guard f.count == 3, f[0] == "200", let got = Double(f[1]), let secs = Double(f[2]), secs > 0, got > 0 else { return nil }
+        return Int(got / secs / 1000)
     }
 
     /// Upload 1.5 MB through the tunnel (at most 40 s): did it finish, and how fast (KB/s)?
