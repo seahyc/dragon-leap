@@ -1,6 +1,6 @@
 """Dragon Leap MCP server (stdio, JSON-RPC 2.0, no dependencies).
 
-Tools: status, doctor, on, off, routes, route_rule, route_propose.
+Tools: status, doctor, on, road, roads, relay_add, warp, off, routes, route_rule, route_propose.
 """
 
 import json
@@ -15,9 +15,16 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "doctor", "description": "Slow, thorough check (10-20 s): DNS, TLS to AI API hosts, an upload, packet size, conflicts with other VPNs/Tailscale; ends with a verdict and a fix. Use before blaming the network.",
      "inputSchema": {"type": "object", "properties": {"deep": {"type": "boolean", "description": "also a 1.5 MB upload (skipped on metered networks)"}}}},
-    {"name": "on", "description": "Go out through an exit (e.g. home, office), optionally by a road (direct, or a relay such as oracle) and with WARP on top (Cloudflare WARP carried inside the exit). Left out: the road last used with that exit, WARP as it is. Interrupts in-flight connections on this Mac, including other agents' requests: only when asked.",
+    {"name": "on", "description": "Go out through an exit (e.g. home, office), optionally by a road (direct; a relay such as oracle; or another exit carrying this one, e.g. office = this exit inside the office tunnel) and with WARP on top (Cloudflare WARP carried inside the exit). Left out: the road last used with that exit, WARP as it is. Interrupts in-flight connections on this Mac, including other agents' requests: only when asked.",
      "inputSchema": {"type": "object", "required": ["exit"], "properties": {
          "exit": {"type": "string"}, "road": {"type": "string"}, "warp": {"type": "boolean"}}}},
+    {"name": "road", "description": "Change only the road to the current exit: direct, a relay (oracle), or another exit to carry it (office). Reconnects once: only when asked.",
+     "inputSchema": {"type": "object", "required": ["road"], "properties": {"road": {"type": "string"}}}},
+    {"name": "roads", "description": "Every road to every exit with its last measured round trip and loss (end_to_end false = only to the first hop), the current one, and why a road is unavailable. Instant.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "relay_add", "description": "Register a UDP relay (a forwarder in front of an exit's endpoint): adds a road named after it to that exit. Doesn't switch anything.",
+     "inputSchema": {"type": "object", "required": ["name", "endpoint", "exit"], "properties": {
+         "name": {"type": "string"}, "endpoint": {"type": "string", "description": "host:port"}, "exit": {"type": "string"}}}},
     {"name": "warp", "description": "WARP on or off on top of the current exit (sites see Cloudflare's address instead of the exit's). Reconnects once: only when asked.",
      "inputSchema": {"type": "object", "required": ["on"], "properties": {"on": {"type": "boolean"}}}},
     {"name": "off", "description": "Direct connection (no exit). Stays off until someone picks an exit.",
@@ -43,6 +50,12 @@ def call(name, args):
         if args.get("road") is None and args.get("warp") is None and args["exit"] not in core.roads():
             return core.set_exit(args["exit"])
         return core.select(args["exit"], args.get("road"), args.get("warp"))
+    if name == "road":
+        return core.select(road=args["road"])
+    if name == "roads":
+        return core.roads_report()
+    if name == "relay_add":
+        return core.add_relay(args["name"], args["endpoint"], args["exit"])
     if name == "warp":
         return core.select(warp=bool(args["on"]))
     if name == "off":

@@ -81,7 +81,7 @@ def combine(app, sites=None, app_info=None):
             "detail": "" if st == "Connected" else f"{name}: {st.lower()}",
             "latency_ms": app_info.get("latency_ms"),
             "via": (app_info.get("vias") or {}).get(name),
-            **({"selection": app_info["selection"]} if "selection" in app_info else {}),
+            **{k: app_info[k] for k in ("selection", "roads", "road_quality") if k in app_info},
             "path_ms": (app_info.get("path_ms") or {}).get(name),
             **{k: app_info[k] for k in ("mtu", "mtu_manual", "mtu_checked_epoch", "mtu_next", "loss_pct", "upload_kbps", "upload_ok") if k in app_info},
             "sites": site_state, "updated_epoch": app_info.get("updated_epoch", 0)}
@@ -183,6 +183,47 @@ def roads():
     return app_status().get("roads") or {}
 
 
+def roads_report():
+    """The current choice, every road to every exit, and what each measured (from the app; instant)."""
+    st = app_status()
+    return {k: st.get(k) for k in ("selection", "roads", "road_quality")}
+
+
+def road_quality():
+    """{exit: {road: {"ms", "loss_pct", "end_to_end", "blocked", ...}}} as the app last measured it."""
+    return app_status().get("road_quality") or {}
+
+
+def resolve_road(exit, typed, have=None):
+    """What a person typed -> a road id, as the app does (Routes.resolve): "direct", a relay name, or another
+    exit by name or last word ("office" -> "via:de-office"). Raises if nothing matches."""
+    have = roads() if have is None else have
+    mine = have.get(exit, ["direct"])
+    if typed in mine:
+        return typed
+    if typed in ("straight", "none", "直达"):
+        return "direct"
+    others = [e for e in have if e != exit]
+    if typed in others and f"via:{typed}" in mine:
+        return f"via:{typed}"
+    word = [e for e in others if e.endswith("-" + typed) and f"via:{e}" in mine]
+    if len(word) == 1:
+        return f"via:{word[0]}"
+    raise ValueError(f"no road {typed} to {exit} (have: {' '.join(mine)})")
+
+
+def add_relay(name, endpoint, exit):
+    """Register a UDP relay in front of `exit` (a copy of it with another endpoint; same key)."""
+    from . import routes
+    if not re.fullmatch(r"[a-z0-9]{1,12}", name):
+        raise ValueError("relay name: a-z 0-9, up to 12, no dashes")
+    _known(exit)
+    out = routes._send("relay", **{"from": exit, "name": f"{exit}-{name}", "endpoint": endpoint})
+    if not out.startswith("ok"):
+        raise ValueError(out)
+    return out
+
+
 def select(exit=None, road=None, warp=None):
     """Change any of exit, road and WARP (None = leave it). One reconnect; returns the new status."""
     q = {}
@@ -195,8 +236,8 @@ def select(exit=None, road=None, warp=None):
     if road is not None:
         if target in (None, "none"):
             raise ValueError("pick an exit first; a road leads to an exit")
-        if have and road not in have.get(target, ["direct"]):
-            raise ValueError(f"no road {road} to {target} (have: {' '.join(have.get(target, ['direct']))})")
+        if have:
+            road = resolve_road(target, road, have)
         q["road"] = road
     if warp is not None:
         q["warp"] = "1" if warp else "0"

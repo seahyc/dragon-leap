@@ -142,24 +142,56 @@ final class Engine {
     /// The road last used with each exit, so going back to home goes back by the road it used.
     var rememberedRoads: [String: String] { defaults.dictionary(forKey: "road") as? [String: String] ?? [:] }
 
-    /// Apply three choices: one configuration to run, and (with WARP) what WARP goes through. Reconnects once.
+    /// What is known about one road to one exit on this network: the round trip through the tunnel and loss
+    /// from the last time it ran (kept per exit and road), else the time to the road's first hop.
+    struct RoadMeasure {
+        var ms: Int?             // round trip
+        var endToEnd = false     // ms is through the tunnel (true) or only to the front door (false)
+        var loss: Int?
+        var upload: Int?
+        var measured: Double?
+        var block: Block?
+    }
+    func measure(exit: String, road: String, warp: Bool? = nil) -> RoadMeasure {
+        var m = RoadMeasure()
+        m.block = Routes.block(exit: exit, road: road, warp: warp ?? selection.warp, exits: exits)
+        if let q = packets.quality(exit: Routes.qualityKey(exit: exit, road: road, exits: exits), network: packetNetwork) {
+            m.loss = q.lossPct; m.upload = q.uploadKBps; m.measured = q.measured
+            if let r = q.rttMs { m.ms = r; m.endToEnd = true }
+        }
+        if m.ms == nil {
+            m.ms = Routes.carrier(road).flatMap { pathMs[$0] } ?? pathMs[Routes.manager(exit: exit, road: road, exits: exits)]
+        }
+        return m
+    }
+
+    /// Apply three choices: one configuration to run, and the carrying table it needs (a tunnel road, or
+    /// WARP inside the exit). The table is rebuilt from the choice, so an old entry can't block a new one.
+    /// Reconnects once.
     func select(_ sel: Selection, completion: @escaping (Error?) -> Void) {
-        let (want, carrier) = Routes.compose(sel, exits: exits)
+        guard let plan = Routes.compose(sel, exits: exits) else {
+            let why = sel.exit.flatMap { Routes.block(exit: $0, road: sel.road, warp: sel.warp, exits: exits) } == .warpOnTunnel
+                ? "WARP can't ride a tunnel road (three tunnels deep); pick a straight or relay road, or turn WARP off"
+                : "no road \(sel.road) to \(sel.exit ?? "none")"
+            return completion(EngineError.via(why))
+        }
+        for (inner, carrier) in plan.vias {
+            var others = plan.vias; others[inner] = nil
+            if let why = Chain.refusal(exit: inner, through: carrier, exits: exits, vias: others) { return completion(EngineError.via(why)) }
+        }
         if let exit = sel.exit {
             var r = rememberedRoads; r[exit] = sel.road; defaults.set(r, forKey: "road")
         }
-        if let carrier, let layer = Routes.layer(exits), via(layer) != carrier {
-            var all = vias; all[layer] = nil
-            if let why = Chain.refusal(exit: layer, through: carrier, exits: exits, vias: all) {
-                return completion(EngineError.via(why))
-            }
-            all[layer] = carrier
-            defaults.set(all, forKey: "via")
-            Self.log("\(layer): now goes through \(carrier)")
-            if choice == want { restartExit(); return completion(nil) }
+        let viasChanged = plan.vias != vias
+        if viasChanged {
+            defaults.set(plan.vias, forKey: "via")
+            Self.log("carrying now: \(plan.vias.isEmpty ? "none" : plan.vias.map { "\($0.key) through \($0.value)" }.sorted().joined(separator: ", "))")
         }
-        guard choice != want else { refresh(); return completion(nil) }
-        choose(want == "none" ? nil : want, completion: completion)
+        guard choice != plan.choice else {
+            if viasChanged { restartExit() } else { refresh() }
+            return completion(nil)
+        }
+        choose(plan.choice == "none" ? nil : plan.choice, completion: completion)
     }
 
     // MARK: choice
@@ -787,6 +819,19 @@ final class Engine {
         let sel = selection
         out["selection"] = ["exit": sel.exit ?? "none", "road": sel.road, "warp": sel.warp] as [String: Any]
         out["roads"] = Dictionary(uniqueKeysWithValues: destinations.map { ($0, roads($0)) })
+        out["road_quality"] = Dictionary(uniqueKeysWithValues: destinations.map { e in
+            (e, Dictionary(uniqueKeysWithValues: roads(e).map { r -> (String, [String: Any]) in
+                let q = measure(exit: e, road: r)
+                var d: [String: Any] = ["end_to_end": q.endToEnd]
+                if let v = q.ms { d["ms"] = v }
+                if let v = q.loss { d["loss_pct"] = v }
+                if let v = q.upload { d["upload_kbps"] = v }
+                if let v = q.measured { d["measured_epoch"] = Int(v) }
+                if let b = q.block { d["blocked"] = "\(b)" }
+                return (r, d)
+            }))
+        })
+        out["relays"] = Dictionary(uniqueKeysWithValues: destinations.map { ($0, Routes.relays($0, exits: exits)) })
         out["exits"] = exits
         out["keep_home_link"] = keepHomeLink
         guard let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) else { return }

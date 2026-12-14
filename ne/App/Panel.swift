@@ -35,7 +35,7 @@ final class PanelModel: ObservableObject {
     var selectionOverride: Selection?
     /// Snapshot only: AppKit controls draw grey offscreen, so draw lookalikes instead.
     var snapshotting = false
-    var health: String { healthOverride ?? engine.health }
+    var health: String { healthOverride ?? demo?.health ?? engine.health }
 
     init(engine: Engine, installer: ExtensionInstaller, advisor: Advisor) {
         self.engine = engine
@@ -48,36 +48,64 @@ final class PanelModel: ObservableObject {
         objectWillChange.send()
     }
 
-    var isOn: Bool { engine.choice != "none" }
+    var isOn: Bool { choice != "none" }
     /// The exit, road and WARP as the panel shows them.
-    var sel: Selection { selectionOverride ?? engine.selection }
+    var sel: Selection { selectionOverride ?? demo.map { Routes.decompose(choice: $0.choice, vias: $0.vias, exits: $0.exits) } ?? engine.selection }
     /// The exit row that is lit (a destination, never a relay copy or WARP).
     var current: String? { isOn ? sel.exit : nil }
     /// The configuration that runs: what health, packets and quality belong to.
-    var running: String { engine.choice }
-    /// Every road any exit has, so the road control keeps its shape when an exit lacks one.
-    var allRoads: [String] {
-        var out: [String] = []
-        for e in engine.destinations { for r in engine.roads(e) where !out.contains(r) { out.append(r) } }
-        return out
+    var running: String { choice }
+    /// Snapshot's demo mode: made-up exits and numbers drawn through the real panel; the engine is never read or touched.
+    var demo: Demo?
+    var exits: [String] { demo?.exits ?? engine.exits }
+    var destinations: [String] { Routes.destinations(exits) }
+    func roads(_ exit: String) -> [String] { Routes.roads(exit, exits: exits) }
+    var choice: String { demo?.choice ?? engine.choice }
+    var detail: String { demo?.detail ?? engine.detail }
+    var keepHomeLink: Bool { demo == nil && engine.keepHomeLink }
+    var site: String? { demo == nil ? engine.site : nil }
+    var pathMs: [String: Int] { demo?.pathMs ?? engine.pathMs }
+    var latencyMs: Int? { demo != nil ? demo?.latencyMs : engine.latencyMs }
+    var localCountry: String? { demo != nil ? demo?.localCountry : engine.localCountry }
+    var family: [String: String] { demo != nil ? [:] : engine.family }
+    func via(_ exit: String) -> String? { demo != nil ? demo?.vias[exit] : engine.via(exit) }
+    func lastWorked(_ name: String) -> Date? { demo != nil ? demo?.lastWorked[name] : engine.lastWorked(name) }
+    var hasWarp: Bool { Routes.layer(exits) != nil }
+    /// A road's numbers (Snapshot can stand in made-up ones).
+    func roadMeasure(exit: String, road: String) -> Engine.RoadMeasure {
+        if let fake = measureOverride?(exit, road) { return fake }
+        return demo?.measures["\(exit)|\(road)"] ?? engine.measure(exit: exit, road: road, warp: sel.warp)
     }
-    var hasWarp: Bool { Routes.layer(engine.exits) != nil }
+    var measureOverride: ((String, String) -> Engine.RoadMeasure?)?
+    /// One line under a road: what kind of road it is, or why it can't be used now.
+    func roadNote(exit: String, road: String, block: Block?) -> String {
+        switch block {
+        case .warpOnTunnel?: return "开着 WARP 时不能用：会套三层"
+        case .missing?, .carrierIsExit?: return "\(short(exit))没有这条路"
+        case nil: break
+        }
+        switch Routes.hops(road).first {
+        case nil: return "直接连到\(short(exit))"
+        case .relay(let r)?: return "先到\(roadName(r))中转，同一把钥匙"
+        case .tunnel(let c)?: return "装进\(short(c))的隧道里再走"
+        }
+    }
 
     /// The exit to suggest when the current one fails: the one that worked most recently.
     var suggestion: String? {
         guard isOn, health == "trouble", let now = sel.exit, dismissed != now else { return nil }
-        return engine.destinations.filter { $0 != now }
+        return destinations.filter { $0 != now }
             .max { (worked($0) ?? .distantPast) < (worked($1) ?? .distantPast) }
     }
 
     /// When this exit last worked by any road.
     func worked(_ exit: String) -> Date? {
-        engine.roads(exit).compactMap { engine.lastWorked(Routes.manager(exit: exit, road: $0, exits: engine.exits)) }.max()
+        roads(exit).compactMap { lastWorked(Routes.manager(exit: exit, road: $0, exits: exits)) }.max()
     }
 
     /// Pick another exit: its last road, WARP as it is.
     func pick(_ exit: String) {
-        select(Selection(exit: exit, road: Routes.road(for: exit, remembered: engine.rememberedRoads, exits: engine.exits), warp: sel.warp))
+        select(Selection(exit: exit, road: Routes.road(for: exit, remembered: (demo != nil ? [:] : engine.rememberedRoads), exits: exits), warp: sel.warp))
     }
     func pick(road: String) { var s = sel; s.road = road; select(s) }
     func pick(warp: Bool) { var s = sel; s.warp = warp; select(s) }
@@ -89,6 +117,7 @@ final class PanelModel: ObservableObject {
             if st == "site" { return ("网站", false) }
             if st == "warp" { return ("WARP", false) }
             if st.hasPrefix("road:") { return (roadName(String(st.dropFirst(5))), false) }
+            if st.hasPrefix("carrier:") { return (short(String(st.dropFirst(8))), false) }
             return (short(String(st.dropFirst(5))), true)
         }
     }
@@ -103,7 +132,7 @@ final class PanelModel: ObservableObject {
     /// The exit the switch turns on: the last one used, else the first.
     var lastExit: String? {
         let last = UserDefaults(suiteName: DragonLeap.appGroup)?.string(forKey: "lastExit")
-        return engine.exits.contains(last ?? "") ? last : engine.exits.first
+        return exits.contains(last ?? "") ? last : exits.first
     }
 
     var headline: String {
@@ -120,8 +149,8 @@ final class PanelModel: ObservableObject {
     var subline: String {
         if !isOn {
             var s = "直接走本地网络"
-            if engine.detail == "on the home network" { return "到家了，不用龙了。" }
-            if engine.keepHomeLink, engine.site != nil { s += engine.detail == "home link up" ? " · 回家通道已连" : " · 回家通道连接中" }
+            if detail == "on the home network" { return "到家了，不用龙了。" }
+            if keepHomeLink, site != nil { s += detail == "home link up" ? " · 回家通道已连" : " · 回家通道连接中" }
             return s
         }
         switch health {
@@ -129,14 +158,14 @@ final class PanelModel: ObservableObject {
             if let q = quality, q.lossPct >= 5 {
                 return "能用，但这条路丢包 \(q.lossPct)%：大文件上传会慢。" + (q.uploadKBps.map { "上传约 \($0) KB/s。" } ?? "")
             }
-            if let road = engine.pathMs[carrier], road >= 250 {
+            if let road = pathMs[carrier], road >= 250 {
                 return "能用，但今天路慢：光到\(label(carrier))就要 \(road) 毫秒，不怪隧道。"
             }
-            let local = engine.localCountry == nil ? "" : " · 本地网站直连"
-            return (engine.latencyMs.map { "正常 · \($0) 毫秒" } ?? "正常") + local
+            let local = localCountry == nil ? "" : " · 本地网站直连"
+            return (latencyMs.map { "正常 · \($0) 毫秒" } ?? "正常") + local
         case "connecting": return "扇两三下翅膀就好"
         case "offline": return "连上 Wi-Fi，我接着飞"
-        default: return engine.detail.isEmpty ? "没有回应" : sentence(engine.detail)
+        default: return detail.isEmpty ? "没有回应" : sentence(detail)
         }
     }
 
@@ -147,7 +176,7 @@ final class PanelModel: ObservableObject {
         case (_, "offline"): return ("望穿秋水", "等网中")
         case (false, _): return ("养精蓄锐", "歇会儿，待会儿再飞")
         case (true, "working"):
-            if let road = engine.pathMs[carrier], road >= 250 { return ("好事多磨", "路慢，多担待") }
+            if let road = pathMs[carrier], road >= 250 { return ("好事多磨", "路慢，多担待") }
             return ("一路顺风", "一路畅通")
         case (true, "connecting"): return ("蓄势待发", "准备起飞")
         default: return ("塞翁失马", "换条路也许更好，你决定")
@@ -155,20 +184,21 @@ final class PanelModel: ObservableObject {
     }
 
     /// The configuration packets leave this Mac in: the exit by its road (WARP rides inside it).
-    var carrier: String { sel.exit.map { Routes.manager(exit: $0, road: sel.road, exits: engine.exits) } ?? running }
+    var carrier: String { sel.exit.map { Routes.manager(exit: $0, road: sel.road, exits: exits) } ?? running }
 
     func rowDetail(_ name: String) -> String {
         if name == current {
             switch health {
             case "working":
                 // Several lines: the row is too narrow for all of it, and nothing here may be cut off.
-                var first = engine.latencyMs.map { "已连接 · \($0) 毫秒" } ?? "已连接"
-                if engine.family[name] == "IPv6" { first += " · IPv6" }
+                var first = latencyMs.map { "已连接 · \($0) 毫秒" } ?? "已连接"
+                if family[name] == "IPv6" { first += " · IPv6" }
                 var more: [String] = []
                 if let q = quality {
                     more.append("丢包 \(q.lossPct)%" + (q.uploadKBps.map { " · 上传 \($0) KB/s" } ?? ""))
                 }
-                if let m = engine.manager(running) {
+                if let d = demo { more.append("包 \(d.mtu) 字节，刚测") }
+                else if let m = engine.manager(running) {
                     var pk = "包 \(engine.mtu(m)) 字节"
                     if let f = engine.packets.fit(exit: running, network: engine.packetNetwork) {
                         if f.mtu > engine.mtu(m) { pk += "（可放至 \(f.mtu)）" }
@@ -178,17 +208,17 @@ final class PanelModel: ObservableObject {
                 }
                 return more.isEmpty ? first : first + "\n" + more.joined(separator: " · ")
             case "connecting": return "连接中…"
-            default: return engine.detail.isEmpty ? "没有回应" : sentence(engine.detail)
+            default: return detail.isEmpty ? "没有回应" : sentence(detail)
             }
         }
-        let best = engine.roads(name).compactMap { engine.pathMs[Routes.manager(exit: name, road: $0, exits: engine.exits)] }.min()
+        let best = roads(name).compactMap { pathMs[Routes.manager(exit: name, road: $0, exits: exits)] }.min()
         let road = best.map { " · 距离 \($0) 毫秒" } ?? ""
         guard let t = worked(name) else { return "还没试过" + road }
         return "上次可用：" + ago(t) + road
     }
 
     /// The current exit's loss and upload on this network (PacketSize), if measured.
-    var quality: PacketSize.Quality? { engine.packets.quality(exit: engine.routeKey(running), network: engine.packetNetwork) }
+    var quality: PacketSize.Quality? { demo != nil ? demo?.quality : engine.packets.quality(exit: engine.routeKey(running), network: engine.packetNetwork) }
 
     func rowHealth(_ name: String) -> Color {
         guard name == current else { return worked(name) == nil ? .gray : Theme.jade.opacity(0.55) }
@@ -218,13 +248,13 @@ struct PanelView: View {
             else if let p = m.proposalOverride ?? m.advisor.proposal { routeCard(p) }
             if m.isOn, m.sel.exit != nil { journey }
             Divider().padding(.vertical, 6)
-            if m.engine.exits.isEmpty {
+            if m.exits.isEmpty {
                 emptyState
             } else {
                 section("出口", "从哪儿出去")
-                ForEach(m.engine.destinations, id: \.self) { name in exitRow(name) }
+                ForEach(m.destinations, id: \.self) { name in exitRow(name) }
                 if m.isOn, m.sel.exit != nil {
-                    if m.allRoads.count > 1 { roadControl }
+                    if m.roads(m.sel.exit ?? "").count > 1 { roadControl }
                     if m.hasWarp { warpControl }
                 }
             }
@@ -262,7 +292,7 @@ struct PanelView: View {
                 set: { on in m.choose(on ? m.lastExit : nil) }
             ))
             .toggleStyle(.switch).labelsHidden().controlSize(.small).tint(Theme.red)
-            .disabled(m.busy || (m.engine.exits.isEmpty && !m.isOn))
+            .disabled(m.busy || (m.exits.isEmpty && !m.isOn))
             .help(m.isOn ? "关闭：直接走本地网络" : "开启：经\(m.lastExit.map(label) ?? "出口")上网") }
         }
         .padding(.horizontal, 4).padding(.top, 2)
@@ -294,47 +324,67 @@ struct PanelView: View {
         .accessibilityLabel("路线：" + m.stations.map(\.name).joined(separator: "，"))
     }
 
-    /// 路: straight or by a relay. A road this exit doesn't have stays in place, greyed, with why.
+    /// 路: one row per road, so it keeps working with many. Each row says how packets get there (直达, a relay
+    /// in front, or another exit carrying this one), what that road measured last, and why when it can't be used.
     private var roadControl: some View {
         let exit = m.sel.exit ?? ""
-        let have = m.engine.roads(exit)
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: 2) {
             section("路", "怎么到\(m.short(exit))")
-            HStack(spacing: 2) {
-                ForEach(m.allRoads, id: \.self) { road in
-                    let ok = have.contains(road), on = road == m.sel.road
-                    let ms = ok ? m.engine.pathMs[Routes.manager(exit: exit, road: road, exits: m.engine.exits)] : nil
-                    Button { if ok && !on { m.pick(road: road) } } label: {
-                        VStack(spacing: 0) {
-                            Text(road == Selection.direct ? "直达" : "经\(roadName(road))")
-                                .font(.system(size: 11.5, weight: on ? .semibold : .regular))
-                            if let note = ok ? ms.map({ "距离 \($0) 毫秒" }) : "\(m.short(exit))没有这条路" {
-                                Text(note).font(.system(size: 9.5)).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.center)
-                            }
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 3.5)
-                        .foregroundStyle(ok ? .primary : .tertiary)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color(nsColor: .controlColor) : .clear)
-                            .shadow(color: .black.opacity(on ? 0.18 : 0), radius: 0.8, y: 0.5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? Theme.ink.opacity(0.5) : .clear, lineWidth: 0.8))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!ok || m.busy)
-                    .help(ok ? (road == Selection.direct ? "直接连到\(m.short(exit))" : "先到\(roadName(road))，再转到\(m.short(exit))：同一把钥匙，换条路") : "\(label(exit))没有经\(roadName(road))的路")
-                }
+            VStack(spacing: 1) {
+                ForEach(m.roads(exit), id: \.self) { road in roadRow(exit: exit, road: road) }
             }
             .padding(2)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.13)))
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.10)))
             .padding(.horizontal, 4)
         }
         .padding(.top, 8)
     }
 
+    private func roadRow(exit: String, road: String) -> some View {
+        let q = m.roadMeasure(exit: exit, road: road)
+        let on = road == m.sel.road, ok = q.block == nil
+        let hop = Routes.hops(road).first
+        return Button { if ok && !on { m.pick(road: road) } } label: {
+            HStack(alignment: .center, spacing: 8) {
+                // The hop as a seal: 直 straight, 驿 a relay station, 套 a tunnel inside a tunnel.
+                Text(hop == nil ? "直" : { if case .relay = hop! { return "驿" } else { return "套" } }())
+                    .font(.system(size: 10.5, weight: .bold, design: .serif))
+                    .frame(width: 20, height: 20)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(on ? Theme.red.opacity(0.85) : Color.secondary.opacity(0.16)))
+                    .foregroundStyle(on ? Theme.gold : .secondary)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(road == Selection.direct ? "直达" : "经\(roadName(road))")
+                        .font(.system(size: 12, weight: on ? .semibold : .regular))
+                    Text(m.roadNote(exit: exit, road: road, block: q.block))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(q.ms.map { "\($0) 毫秒" } ?? "未测")
+                        .font(.system(size: 11, weight: on ? .semibold : .regular).monospacedDigit())
+                        .foregroundStyle(q.ms == nil ? .tertiary : .primary)
+                    if let l = q.loss { Text("丢包 \(l)%").font(.system(size: 9.5).monospacedDigit()).foregroundStyle(l >= 3 ? Theme.ink : .secondary) }
+                    else if q.ms != nil, !q.endToEnd { Text("到第一站").font(.system(size: 9.5)).foregroundStyle(.tertiary) }
+                }
+            }
+            .padding(.horizontal, 6).padding(.vertical, 4)
+            .foregroundStyle(ok ? .primary : .tertiary)
+            .opacity(ok ? 1 : 0.6)
+            .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color(nsColor: .controlColor) : .clear)
+                .shadow(color: .black.opacity(on ? 0.18 : 0), radius: 0.8, y: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? Theme.ink.opacity(0.55) : .clear, lineWidth: 0.8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!ok || m.busy)
+        .accessibilityLabel((road == Selection.direct ? "直达" : "经\(roadName(road))") + (on ? "，当前" : "") + "，" + m.roadNote(exit: exit, road: road, block: q.block))
+    }
+
     /// WARP 外罩: Cloudflare's WARP carried inside the chosen exit (one tunnel stack the app builds).
     private var warpControl: some View {
         let exit = m.sel.exit.map(m.short) ?? "出口"
+        let tunnelRoad = Routes.carrier(m.sel.road) != nil && !m.sel.warp
         return HStack(alignment: .center, spacing: 9) {
             Text("罩").font(.system(size: 11, weight: .bold, design: .serif))
                 .frame(width: 24, height: 24)
@@ -342,7 +392,7 @@ struct PanelView: View {
                 .foregroundStyle(m.sel.warp ? Theme.red : .primary)
             VStack(alignment: .leading, spacing: 1) {
                 Text("WARP 外罩").font(.system(size: 13, weight: m.sel.warp ? .semibold : .regular))
-                Text(m.sel.warp ? "网站看到的是 Cloudflare，不是\(exit)的地址。经\(exit)再进 WARP，会慢一点。"
+                Text(tunnelRoad ? "这条路已是隧道套隧道，再罩 WARP 就是三层，龙不做。换直达或中转的路再开。" : m.sel.warp ? "网站看到的是 Cloudflare，不是\(exit)的地址。经\(exit)再进 WARP，会慢一点。"
                                 : "打开后网站看到 Cloudflare 的地址，不是\(exit)的。")
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -350,7 +400,7 @@ struct PanelView: View {
             if m.snapshotting { SnapSwitch(on: m.sel.warp) } else {
                 Toggle("", isOn: Binding(get: { m.sel.warp }, set: { m.pick(warp: $0) }))
                     .toggleStyle(.switch).labelsHidden().controlSize(.mini).tint(Theme.red)
-                    .disabled(m.busy)
+                    .disabled(m.busy || tunnelRoad)
             }
         }
         .padding(.horizontal, 6).padding(.top, 8)
@@ -404,7 +454,7 @@ struct PanelView: View {
                     .background(Circle().fill(isCurrent ? Theme.red : Color.secondary.opacity(0.18)))
                     .foregroundStyle(isCurrent ? Theme.gold : .primary)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(label(name) + (m.engine.via(name).map { "（经\(label($0))）" } ?? ""))
+                    Text(label(name) + (m.via(name).map { "（经\(label($0))）" } ?? ""))
                         .font(.system(size: 13, weight: isCurrent ? .semibold : .regular)).fixedSize(horizontal: false, vertical: true)
                     Text(m.rowDetail(name)).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }

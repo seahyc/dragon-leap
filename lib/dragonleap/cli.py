@@ -56,8 +56,11 @@ def line(s):
     sel = s.get("selection") or {}
     if sel.get("exit") not in (None, "none") and ex != "none":
         head = pretty(sel["exit"])
-        if sel.get("road", "direct") != "direct":
-            head += f" by {sel['road']}"
+        r = sel.get("road", "direct")
+        if r.startswith("via:"):
+            head += f" inside {pretty(r[4:])}"
+        elif r != "direct":
+            head += f" by {r}"
         if sel.get("warp"):
             head += ", WARP on top"
     elif s.get("via") and ex != "none":
@@ -84,6 +87,24 @@ def line(s):
     return f"{head}{via} · {h}" + (f": {detail}" if detail else "") + slow + packets
 
 
+def roads_table(s):
+    """One line per exit and road, with what was last measured."""
+    sel = s.get("selection") or {}
+    q = s.get("road_quality") or {}
+    out = []
+    for ex, rs in sorted((s.get("roads") or {}).items()):
+        out.append(pretty(ex))
+        for r in rs:
+            m = q.get(ex, {}).get(r, {})
+            on = "*" if sel.get("exit") == ex and sel.get("road") == r else " "
+            kind = "straight" if r == "direct" else (f"inside {pretty(r[4:])}" if r.startswith("via:") else "relay")
+            ms = f"{m['ms']} ms" + ("" if m.get("end_to_end") else " to first hop") if m.get("ms") is not None else "not measured"
+            loss = f", loss {m['loss_pct']}%" if m.get("loss_pct") is not None else ""
+            why = f"  (unavailable: {m['blocked']})" if m.get("blocked") else ""
+            out.append(f" {on} {r:18} {kind:22} {ms}{loss}{why}")
+    return "\n".join(out) or "no exits"
+
+
 def resolve_exit(x, names):
     if x in names or x == "none":
         return x
@@ -99,8 +120,11 @@ def main(argv=None):
     p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.add_argument("--deep", action="store_true")
     p = sub.add_parser("status"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("on"); p.add_argument("exit")
-    p.add_argument("--road", help="direct, or a relay such as oracle"); p.add_argument("--warp", choices=["on", "off"])
+    p.add_argument("--road", help="direct, a relay (oracle), or another exit to carry this one (office)"); p.add_argument("--warp", choices=["on", "off"])
     p = sub.add_parser("road"); p.add_argument("road", nargs="?")
+    p = sub.add_parser("roads"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("relay"); p.add_argument("op", choices=["add"]); p.add_argument("name"); p.add_argument("endpoint", help="host:port")
+    p.add_argument("--for", dest="exit", required=True, help="the exit this relay forwards to")
     p = sub.add_parser("warp"); p.add_argument("state", nargs="?", choices=["on", "off"])
     sub.add_parser("off")
     sub.add_parser("list")
@@ -149,6 +173,15 @@ def main(argv=None):
             print(f"error: {e}")
             sys.exit(1)
         print(line(out))
+    elif a.cmd == "roads":
+        s = core.roads_report()
+        print(json.dumps(s, ensure_ascii=False, indent=1) if a.json else roads_table(s))
+    elif a.cmd == "relay":
+        try:
+            print(core.add_relay(a.name, a.endpoint, resolve_exit(a.exit, core.exits())))
+        except ValueError as e:
+            print(f"error: {e}")
+            sys.exit(1)
     elif a.cmd in ("add", "remove"):
         try:
             core.add(a.name, a.conf) if a.cmd == "add" else core.remove(a.name)

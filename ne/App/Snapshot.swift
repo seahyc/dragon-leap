@@ -2,26 +2,32 @@
 // no menu bar click. Each state is drawn from the live model, light and dark, at 2x.
 //   open -g 'dragonleap://snapshot?dir=/tmp/dragonleap-shots'
 // The proposal and "no answer" states are drawn over the real data; nothing is saved or switched.
+//   open -g 'dragonleap://snapshot?dir=/tmp/shots&demo=1'   the same states over made-up data (Demo), for public pictures
 import AppKit
 import SwiftUI
 
 enum Snapshot {
-    static func run(_ m: PanelModel, dir: URL, done: @escaping ([String]) -> Void) {
+    static func run(_ m: PanelModel, dir: URL, demo: Bool = false, done: @escaping ([String]) -> Void) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if demo { m.demo = .standard }
         let sample = Proposal(
             id: "asn:64500",
             rule: RouteRule(kind: "asn", value: "64500", name: "Example CDN AS64500", added: Date().timeIntervalSince1970, why: nil, by: "龙"),
             why: "直连 95 毫秒，走出口 414 毫秒", by: "龙", network: "", created: Date().timeIntervalSince1970)
         var states: [(String, String?, Proposal?, Selection?)] = [("panel", nil, nil, nil), ("proposal", nil, sample, nil), ("trouble", "trouble", nil, nil)]
         // WARP drawn on (or off) over the live choice, without switching anything.
-        if m.isOn, m.hasWarp { var s = m.engine.selection; s.warp.toggle(); states.append((s.warp ? "warp" : "nowarp", nil, nil, s)) }
+        if m.isOn, m.hasWarp { var s = m.sel; s.warp.toggle(); states.append((s.warp ? "warp" : "nowarp", nil, nil, s)) }
+        // A tunnel road (this exit carried inside another), when there is another exit to carry it.
+        if m.isOn, let e = m.sel.exit, let t = m.roads(e).first(where: { Routes.carrier($0) != nil }) {
+            var s = m.sel; s.road = t; s.warp = false; states.append(("tunnel", nil, nil, s))
+        }
         var jobs: [(String, String?, Proposal?, Selection?, Bool)] = []
         for dark in [false, true] { for s in states { jobs.append((s.0, s.1, s.2, s.3, dark)) } }
         var written: [String] = []
         m.snapshotting = true
         func next() {
             guard !jobs.isEmpty else {
-                m.healthOverride = nil; m.proposalOverride = nil; m.selectionOverride = nil; m.snapshotting = false; m.objectWillChange.send()
+                m.healthOverride = nil; m.proposalOverride = nil; m.selectionOverride = nil; m.demo = nil; m.snapshotting = false; m.objectWillChange.send()
                 return done(written)
             }
             let (name, health, proposal, sel, dark) = jobs.removeFirst()
@@ -69,4 +75,33 @@ enum Snapshot {
 private final class KeyLookingWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
+}
+
+/// Made-up exits and numbers for pictures anyone can see: generic names, invented latencies, no addresses.
+struct Demo {
+    var exits = ["home", "home-relay", "work", "vps", "warp"]
+    var choice = "home-relay"
+    var vias: [String: String] = [:]
+    var health = "working"
+    var detail = ""
+    var latencyMs: Int? = 46
+    var localCountry: String? = "XX"
+    var pathMs = ["home": 31, "home-relay": 12, "work": 9, "vps": 58]
+    var lastWorked: [String: Date] = [:]
+    var quality: PacketSize.Quality? = PacketSize.Quality(lossPct: 0, rttMs: 46, uploadKBps: 2400, uploadOK: true, measured: Date().timeIntervalSince1970)
+    var mtu = 1380
+    var measures: [String: Engine.RoadMeasure] = [:]
+
+    static var standard: Demo {
+        var d = Demo()
+        let now = Date()
+        d.lastWorked = ["home-relay": now.addingTimeInterval(-60), "home": now.addingTimeInterval(-3 * 3600),
+                        "work": now.addingTimeInterval(-26 * 3600)]
+        func m(_ ms: Int?, _ loss: Int?, e2e: Bool = true) -> Engine.RoadMeasure {
+            var r = Engine.RoadMeasure(); r.ms = ms; r.loss = loss; r.endToEnd = e2e && loss != nil; return r
+        }
+        d.measures = ["home|direct": m(112, 4), "home|relay": m(46, 0), "home|via:work": m(61, 0), "home|via:vps": m(74, 1),
+                      "work|direct": m(9, nil, e2e: false), "vps|direct": m(58, nil, e2e: false)]
+        return d
+    }
 }

@@ -59,7 +59,7 @@ def test_mcp_tools():
                        env=env, capture_output=True, text=True, timeout=30)
     resp = [json.loads(l) for l in r.stdout.splitlines()]
     assert [x["id"] for x in resp] == [1, 2, 3]
-    assert {t["name"] for t in resp[1]["result"]["tools"]} == {"status", "doctor", "on", "warp", "off", "routes", "route_rule", "route_propose"}
+    assert {t["name"] for t in resp[1]["result"]["tools"]} == {"status", "doctor", "on", "road", "roads", "relay_add", "warp", "off", "routes", "route_rule", "route_propose"}
     assert "health" in resp[2]["result"]["content"][0]["text"]
 
 
@@ -169,6 +169,33 @@ def test_select_refuses_unknown_exits_and_roads_before_asking_the_app():
     finally:
         core._run, core.app_status = run, status
     assert sent == []
+
+def test_roads_resolve_relays_and_carrier_exits_like_the_app():
+    have = {"de-home": ["direct", "oracle", "via:de-office"], "de-office": ["direct", "via:de-home"]}
+    assert core.resolve_road("de-home", "office", have) == "via:de-office"
+    assert core.resolve_road("de-home", "de-office", have) == "via:de-office"
+    assert core.resolve_road("de-home", "oracle", have) == "oracle"
+    assert core.resolve_road("de-home", "直达", have) == "direct"
+    assert core.resolve_road("de-office", "home", have) == "via:de-home"
+    for bad in ("oracle", "office", "nowhere"):
+        try:
+            core.resolve_road("de-office", bad, have)
+            raise AssertionError(f"accepted {bad}")
+        except ValueError:
+            pass
+
+
+def test_roads_table_marks_the_current_road_and_why_others_cannot_be_used():
+    s = {"selection": {"exit": "de-home", "road": "via:de-office", "warp": False},
+         "roads": {"de-home": ["direct", "oracle", "via:de-office"]},
+         "road_quality": {"de-home": {"direct": {"ms": 112, "loss_pct": 4, "end_to_end": True},
+                                      "oracle": {"ms": 12, "end_to_end": False},
+                                      "via:de-office": {"ms": 61, "loss_pct": 0, "end_to_end": True, "blocked": "warpOnTunnel"}}}}
+    t = cli.roads_table(s)
+    assert " * via:de-office" in t and "inside" in t and "61 ms, loss 0%" in t and "unavailable" in t, t
+    assert "12 ms to first hop" in t and "112 ms, loss 4%" in t, t
+    assert "inside" in cli.line({**s, "exit": "de-home", "active": "de-home", "health": "working"})
+
 
 if __name__ == "__main__":
     failed = 0

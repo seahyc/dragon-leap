@@ -11,11 +11,18 @@ let labelWords: [String: String] = [
     "sg": "新加坡", "hk": "香港", "cn": "中国", "us": "美国", "jp": "日本", "tw": "台湾", "my": "马来西亚",
     "uk": "英国", "de": "德国", "au": "澳洲", "kr": "韩国", "id": "印尼",
     "home": "家", "office": "办公室", "lan": "局域网", "link": "通道", "work": "公司", "vps": "云主机",
-    "oracle": "甲骨文", "warp": "WARP",
+    "oracle": "甲骨文", "relay": "中转站", "warp": "WARP",
 ]
 /// A road's name: "oracle" -> "甲骨文", "ts" -> "Tailscale"; "direct" -> "直达".
+/// A tunnel road names the exit that carries: "via:de-office" -> "办公室".
 func roadName(_ road: String) -> String {
-    road == Selection.direct ? "直达" : road == "ts" ? "Tailscale" : labelWords[road] ?? road
+    if let c = Routes.carrier(road) { return shortLabel(c) }
+    return road == Selection.direct ? "直达" : road == "ts" ? "Tailscale" : labelWords[road] ?? road
+}
+/// An exit's last word only: "de-office" -> "办公室" (the place, without the country).
+func shortLabel(_ name: String) -> String {
+    let w = name.split(separator: "-").last.map(String.init) ?? name
+    return labelWords[w.lowercased()] ?? label(name)
 }
 func label(_ name: String) -> String {
     var base = name
@@ -415,8 +422,8 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
                     }
                 }
                 if let r = q["road"] {
-                    guard let x = sel.exit, self.engine.roads(x).contains(r) else { return log("error no road \(r) to \(sel.exit ?? "none") (have \(sel.exit.map { self.engine.roads($0).joined(separator: " ") } ?? "none"))") }
-                    sel.road = r
+                    guard let x = sel.exit, let id = Routes.resolve(road: r, exit: x, exits: self.engine.exits) else { return log("error no road \(r) to \(sel.exit ?? "none") (have \(sel.exit.map { self.engine.roads($0).joined(separator: " ") } ?? "none"))") }
+                    sel.road = id
                 }
                 if let w = q["warp"] {
                     guard Routes.layer(self.engine.exits) != nil else { return log("error WARP is not set up") }
@@ -487,7 +494,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
             case "snapshot":
                 // open -g 'dragonleap://snapshot?dir=/tmp/dragonleap-shots'   PNGs of the panel for docs
                 let dir = URL(fileURLWithPath: q["dir"] ?? NSTemporaryDirectory() + "dragonleap-shots")
-                Snapshot.run(self.model, dir: dir) { files in log(files.isEmpty ? "error nothing drawn" : "ok \(files.joined(separator: " "))") }
+                Snapshot.run(self.model, dir: dir, demo: q["demo"] == "1") { files in log(files.isEmpty ? "error nothing drawn" : "ok \(files.joined(separator: " "))") }
             case "update":
                 // open -g 'dragonleap://update'   check for an update now (dragonctl update)
                 self.updater.checkNow(); log("ok \(self.updater.pending ?? "checking")")
