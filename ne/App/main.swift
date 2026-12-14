@@ -120,13 +120,13 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         engine.onChange = { [weak self] in self?.draw(); self?.watchForTrouble() }
         engine.onShrink = { exit, from, to in
             let c = UNMutableNotificationContent()
-            c.title = "此路窄，大包难过"
+            c.title = "🐉 此路窄，大包难过"
             c.body = "已将「\(label(exit))」的包长（MTU）由 \(from) 收至 \(to) 字节，重连片刻即好。大图与上传，从此可过。"
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "shrink-\(exit)", content: c, trigger: nil))
         }
         engine.onGrow = { exit, from, to in
             let c = UNMutableNotificationContent()
-            c.title = "路宽了，包也放大"
+            c.title = "🎐 路宽了，包也放大"
             c.body = "趁「\(label(exit))」空闲，包长（MTU）由 \(from) 放至 \(to) 字节，重连只一瞬。大文件会快一些。"
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "grow-\(exit)", content: c, trigger: nil))
         }
@@ -158,7 +158,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         updater.start()
         if let v = Updater.justUpdated() {
             let c = UNMutableNotificationContent()
-            c.title = "DragonLeap已更新到 \(v)"
+            c.title = "🧧 DragonLeap已更新到 \(v)"
             c.body = "趁隧道空闲时换的新版，你的出口没变。"
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "updated", content: c, trigger: nil))
         }
@@ -341,7 +341,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         notifiedAt[x] = now
         let other = model.suggestion ?? engine.destinations.first { $0 != x }
         let content = UNMutableNotificationContent()
-        content.title = "\(label(x))的门关了"
+        content.title = "🚪 \(label(x))的门关了"
         let why = zhDetail(engine.detail.isEmpty ? "not answering" : engine.detail)
         content.body = other.map { "\(why)。要飞往\(label($0))吗？你说了才换。" } ?? "\(why)。你说了才换。"
         content.categoryIdentifier = "trouble"
@@ -513,6 +513,17 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
             case "advise":
                 // open -g 'dragonleap://advise'   take a sample now
                 self.advisor.tick(); log("ok")
+            case "mark":
+                // open -g 'dragonleap://mark?exit=home&glyph=🐼'   the exit's picture in the panel (glyph empty: from its name again)
+                guard let x = q["exit"], self.engine.manager(x) != nil else { return log("error unknown exit \(q["exit"] ?? "")") }
+                let g = (q["glyph"] ?? "").trimmingCharacters(in: .whitespaces)
+                guard g.isEmpty || Marks.valid(g) else { return log("error a mark is one emoji or one character") }
+                let d = UserDefaults(suiteName: DragonLeap.appGroup)
+                var marks = d?.dictionary(forKey: "marks") as? [String: String] ?? [:]
+                marks[x] = g.isEmpty ? nil : g
+                d?.set(marks, forKey: "marks")
+                self.draw()
+                log("ok \(x) \(Marks.of(x, override: marks[x]))")
             case "remove":
                 let x = q["exit"] ?? ""
                 guard self.engine.manager(x) != nil else { return log("error unknown exit \(x)") }

@@ -254,6 +254,24 @@ def test_layers_table_marks_the_one_on_and_blocked_ones():
     assert "164 ms to its front door" in t and "unavailable: layerOnTunnel" in t, t
     assert cli.line({**s, "exit": "warp", "active": "warp", "health": "working", "engine": "app"}).startswith("DE Home by oracle, WARP on top")
 
+
+def test_terminal_output_leads_with_a_picture_but_pipes_stay_plain():
+    on = {"exit": "de-home", "active": "de-home", "health": "working"}
+    off = {"exit": "none", "active": "none", "health": "working"}
+    bad = {"exit": "de-home", "active": "de-home", "health": "trouble"}
+    real = cli.sys.stdout
+    class Tty:
+        def isatty(self): return True
+    try:
+        assert cli.show(on) == cli.line(on), "not a terminal: plain"
+        cli.sys.stdout = Tty()
+        assert cli.show(on) == "🐉 " + cli.line(on)
+        assert cli.show(off).startswith("💤 Off (direct)")
+        assert cli.show(bad).startswith("🚪 ")
+        assert cli.show({**on, "health": "connecting"}).startswith("🐲 ")
+    finally:
+        cli.sys.stdout = real
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

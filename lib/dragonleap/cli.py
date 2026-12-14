@@ -90,6 +90,22 @@ def line(s):
     return f"{head}{via} · {h}" + (f": {detail}" if detail else "") + slow + packets
 
 
+MOODS = {"working": "🐉", "connecting": "🐲", "offline": "📡"}
+
+
+def show(s):
+    """line(s) for a person at a terminal leads with the panel's picture for the state (🐉 flying, 💤 off,
+    🚪 trouble). Piped or captured output stays plain text, and --json never has one."""
+    text = line(s)
+    if not sys.stdout.isatty():
+        return text
+    h = s.get("health", "unknown")
+    pic = "💤" if s.get("exit", "none") == "none" and h != "offline" else MOODS.get(h, "🚪")
+    if " · trouble" in text:
+        pic = "🚪"
+    return f"{pic} {text}"
+
+
 def rate(kbps):
     """550 -> "550 KB/s", 2100 -> "2.1 MB/s", 12400 -> "12 MB/s" (PacketPolicy.rate)."""
     if kbps < 1000:
@@ -176,6 +192,7 @@ def main(argv=None):
     p.add_argument("--by", default="agent"); p.add_argument("--here", action="store_true")
     p = sub.add_parser("answer"); p.add_argument("id"); p.add_argument("verdict", choices=["yes", "no"])
     sub.add_parser("sample")
+    p = sub.add_parser("mark"); p.add_argument("exit"); p.add_argument("glyph", nargs="?", default="auto", help="one emoji or character, or auto")
     p = sub.add_parser("endpoint6"); p.add_argument("exit"); p.add_argument("endpoint", help="host:port, or off")
     a = ap.parse_args(argv)
     if a.cmd == "doctor":
@@ -183,7 +200,7 @@ def main(argv=None):
         print(json.dumps(d, indent=1, ensure_ascii=False) if a.json else human(d))
     elif a.cmd == "status":
         s = core.status()
-        print(json.dumps(s, ensure_ascii=False) if a.json else line(s))
+        print(json.dumps(s, ensure_ascii=False) if a.json else show(s))
     elif a.cmd == "on":
         names = core.exits()
         x = resolve_exit(a.exit, names)
@@ -197,7 +214,7 @@ def main(argv=None):
         except ValueError as e:
             print(f"error: {e}")
             sys.exit(1)
-        print(line(out))
+        print(show(out))
     elif a.cmd in ("road", "warp"):
         sel = core.selection()
         if (a.road if a.cmd == "road" else a.state) is None:
@@ -213,7 +230,7 @@ def main(argv=None):
         except ValueError as e:
             print(f"error: {e}")
             sys.exit(1)
-        print(line(out))
+        print(show(out))
     elif a.cmd == "layer":
         try:
             if not a.args:
@@ -233,7 +250,7 @@ def main(argv=None):
         except ValueError as e:
             print(f"error: {e}")
             sys.exit(1)
-        print(line(out))
+        print(show(out))
     elif a.cmd == "layers":
         s = core.status()
         if "layers" not in s:
@@ -265,11 +282,13 @@ def main(argv=None):
             print(f"error: {e}")
             sys.exit(1)
         print("\n".join(f"{k} goes through {v}" for k, v in sorted(got.items())) or "every exit goes straight")
+    elif a.cmd == "mark":
+        print(routes._send("mark", exit=resolve_exit(a.exit, core.exits()), glyph="" if a.glyph == "auto" else a.glyph))
     elif a.cmd == "endpoint6":
         ep = "" if a.endpoint == "off" else a.endpoint
         print(routes._send("endpoint6", exit=resolve_exit(a.exit, core.exits()), endpoint=ep))
     elif a.cmd == "off":
-        print(line(core.set_exit("none")))
+        print(show(core.set_exit("none")))
     elif a.cmd == "routes":
         r = routes.report()
         if a.json:

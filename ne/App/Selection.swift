@@ -226,3 +226,24 @@ enum Routes {
         return out
     }
 }
+
+/// A small picture for each exit, for the panel only: 🏯 home, 🏢 office, ☁️ a cloud machine, else 🏮.
+/// Read from the exit's own words, so new exits get one with nothing to edit; the user can set their own.
+enum Marks {
+    static let fallback = "🏮"
+    static let relay = "🐎", layer = "🎭", here = "📍", site = "🌐"
+    static let words: [(String, [String])] = [
+        ("🏯", ["home", "house", "家", "老家", "家里"]),
+        ("🏢", ["office", "work", "公司", "办公室", "单位"]),
+        ("☁️", ["vps", "cloud", "server", "云", "云主机", "aws", "gcp", "azure", "hetzner", "linode", "vultr", "lightsail"]),
+    ]
+    /// The exit's mark: the user's own if set (one picture or character), else from its words.
+    static func of(_ exit: String, override: String? = nil) -> String {
+        if let o = override?.trimmingCharacters(in: .whitespaces), valid(o) { return o }
+        let parts = exit.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "." || $0 == " " }).map(String.init)
+        for (mark, keys) in words where parts.contains(where: keys.contains) { return mark }
+        return fallback
+    }
+    /// One grapheme only: a flag, an emoji with skin tone, or a single character all count as one.
+    static func valid(_ s: String) -> Bool { s.count == 1 && !s.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } }
+}

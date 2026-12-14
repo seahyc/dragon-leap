@@ -111,8 +111,8 @@ final class PanelModel: ObservableObject {
     func speeds(loss: Int?, up: Int?, down: Int?) -> String {
         var parts: [String] = []
         if let loss { parts.append("丢包 \(loss)%") }
-        if let up { parts.append("上行 \(PacketPolicy.rate(up))") }
-        if let down { parts.append("下行 \(PacketPolicy.rate(down))") }
+        if let up { parts.append("↑上行 \(PacketPolicy.rate(up))") }
+        if let down { parts.append("↓下行 \(PacketPolicy.rate(down))") }
         return parts.joined(separator: " · ")
     }
     var measureOverride: ((String, String) -> Engine.RoadMeasure?)?
@@ -150,16 +150,23 @@ final class PanelModel: ObservableObject {
     /// A layer, or nil for none. Folds the chooser again.
     func pick(layer: String?) { var s = sel; s.layer = layer; layersOpen = false; select(s) }
 
-    /// The journey, station by station: 此地 → 甲骨文 → 家 → WARP → 网站.
-    var stations: [(name: String, lit: Bool)] {
-        Routes.stations(sel).map { st -> (name: String, lit: Bool) in
-            if st == "here" { return ("此地", false) }
-            if st == "site" { return ("网站", false) }
-            if st.hasPrefix("layer:") { return ("罩 " + layerName(String(st.dropFirst(6))), false) }
-            if st.hasPrefix("road:") { return (roadName(String(st.dropFirst(5))), false) }
-            if st.hasPrefix("carrier:") { return (short(String(st.dropFirst(8))), false) }
-            return (short(String(st.dropFirst(5))), true)
+    /// The journey, station by station: 📍此地 → 🐎甲骨文 → 🏯家 → 🎭罩 WARP → 🌐网站. The mark is a picture
+    /// beside the word, never instead of it (and left out of what VoiceOver reads).
+    var stations: [(mark: String, name: String, lit: Bool)] {
+        Routes.stations(sel).map { st -> (mark: String, name: String, lit: Bool) in
+            if st == "here" { return (Marks.here, "此地", false) }
+            if st == "site" { return (Marks.site, "网站", false) }
+            if st.hasPrefix("layer:") { return (Marks.layer, "罩 " + layerName(String(st.dropFirst(6))), false) }
+            if st.hasPrefix("road:") { return (Marks.relay, roadName(String(st.dropFirst(5))), false) }
+            if st.hasPrefix("carrier:") { let c = String(st.dropFirst(8)); return (mark(c), short(c), false) }
+            let e = String(st.dropFirst(5))
+            return (mark(e), short(e), true)
         }
+    }
+    /// The exit's picture: the one the user set (dragonctl mark), else read from its name.
+    func mark(_ exit: String) -> String {
+        let own = UserDefaults(suiteName: DragonLeap.appGroup)?.dictionary(forKey: "marks") as? [String: String]
+        return Marks.of(exit, override: own?[exit])
     }
     /// "de-home" -> "家": the last word, for the journey line.
     func short(_ exit: String) -> String { label(exit).split(separator: "·").last.map(String.init) ?? label(exit) }
@@ -176,13 +183,14 @@ final class PanelModel: ObservableObject {
     }
 
     var headline: String {
-        if busy, isOn { return "正在飞往\(place)…" }
+        // One picture leads each state, so the mood reads before the words do.
+        if busy, isOn { return "🐲 正在飞往\(place)…" }
         switch (isOn, health) {
-        case (_, "offline"): return "没网，龙飞不起来"
-        case (false, _): return "龙在打盹"
-        case (true, "working"): return "经\(sel.exit.map(label) ?? place)，腾云驾雾"   // the road and layer are on the journey line
-        case (true, "connecting"): return "正在飞往\(place)…"
-        default: return "\(place)的门关了"
+        case (_, "offline"): return "📡 没网，龙飞不起来"
+        case (false, _): return "💤 龙在打盹"
+        case (true, "working"): return "🐉 经\(sel.exit.map(label) ?? place)，腾云驾雾"   // the road and layer are on the journey line
+        case (true, "connecting"): return "🐲 正在飞往\(place)…"
+        default: return "🚪 \(place)的门关了"
         }
     }
 
@@ -209,17 +217,18 @@ final class PanelModel: ObservableObject {
         }
     }
 
-    /// A four-character idiom for the moment, with its sense in English.
-    var idiom: (String, String) {
-        if busy { return ("马到成功", "马上就好") }
+    /// A four-character idiom for the moment, its plain sense, and a picture of the idiom itself
+    /// (顺风 a sail, 蓄势 a drawn bow), not of the state.
+    var idiom: (String, String, String) {
+        if busy { return ("马到成功", "马上就好", "🐎") }
         switch (isOn, health) {
-        case (_, "offline"): return ("望穿秋水", "等网中")
-        case (false, _): return ("养精蓄锐", "歇会儿，待会儿再飞")
+        case (_, "offline"): return ("望穿秋水", "等网中", "🍂")
+        case (false, _): return ("养精蓄锐", "歇会儿，待会儿再飞", "🍵")
         case (true, "working"):
-            if let road = pathMs[carrier], road >= 250 { return ("好事多磨", "路慢，多担待") }
-            return ("一路顺风", "一路畅通")
-        case (true, "connecting"): return ("蓄势待发", "准备起飞")
-        default: return ("塞翁失马", "换条路也许更好，你决定")
+            if let road = pathMs[carrier], road >= 250 { return ("好事多磨", "路慢，多担待", "🐢") }
+            return ("一路顺风", "一路畅通", "⛵")
+        case (true, "connecting"): return ("蓄势待发", "准备起飞", "🏹")
+        default: return ("塞翁失马", "换条路也许更好，你决定", "🐴")
         }
     }
 
@@ -299,8 +308,7 @@ struct PanelView: View {
                 }
             }
             HStack(spacing: 6) {
-                Cloud().stroke(Theme.ink.opacity(0.85), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-                    .frame(width: 16, height: 9)
+                Text(m.idiom.2).font(.system(size: 12)).accessibilityHidden(true)
                 Text(m.idiom.0).font(.system(size: 12, weight: .semibold, design: .serif)).foregroundStyle(Theme.ink)
                 Text(m.idiom.1).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -352,7 +360,7 @@ struct PanelView: View {
             ForEach(Array(m.stations.enumerated()), id: \.offset) { i, st in
                 HStack(spacing: 3) {
                     if i > 0 { Text("→").font(.system(size: 10)).foregroundStyle(.tertiary) }
-                    Text(st.name).font(.system(size: 10.5, weight: st.lit ? .semibold : .regular))
+                    (Text(st.mark + " ").font(.system(size: 9.5)) + Text(st.name).font(.system(size: 10.5, weight: st.lit ? .semibold : .regular)))
                         .padding(.horizontal, 6).padding(.vertical, 1.5)
                         .foregroundStyle(st.lit ? Theme.ink : .secondary)
                         .background(Capsule().fill(st.lit ? Theme.red.opacity(0.16) : Color.secondary.opacity(0.12)))
@@ -431,7 +439,7 @@ struct PanelView: View {
                     Text("外罩").font(.system(size: 11, weight: .semibold, design: .serif)).foregroundStyle(Theme.ink)
                     Text("出口之外，再罩一层").font(.system(size: 10.5)).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    Text(on.map(m.layerName) ?? "无").font(.system(size: 11, weight: on == nil ? .regular : .semibold))
+                    Text(on.map { Marks.layer + " " + m.layerName($0) } ?? "无").font(.system(size: 11, weight: on == nil ? .regular : .semibold))
                         .foregroundStyle(on == nil ? .secondary : .primary)
                     Image(systemName: m.layersOpen ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
@@ -542,7 +550,8 @@ struct PanelView: View {
         let isCurrent = name == m.current
         return Button { if !isCurrent { m.pick(name) } } label: {
             HStack(spacing: 9) {
-                Text("龙").font(.system(size: 11, weight: .bold, design: .serif))
+                // The exit's own picture in the round seal (🏯 家, 🏢 公司, ☁️ 云主机, 🏮 otherwise).
+                Text(m.mark(name)).font(.system(size: 13))
                     .frame(width: 24, height: 24)
                     .background(Circle().fill(isCurrent ? Theme.red : Color.secondary.opacity(0.18)))
                     .foregroundStyle(isCurrent ? Theme.gold : .primary)
@@ -662,19 +671,5 @@ struct SnapSwitch: View {
             .overlay(alignment: on ? .trailing : .leading) {
                 Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 0.8, y: 0.5).padding(1.5)
             }
-    }
-}
-
-/// 祥云: a small auspicious cloud, two curls on a base line.
-struct Cloud: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        let u = r.height
-        p.move(to: CGPoint(x: r.minX, y: r.maxY)); p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-        p.addArc(center: CGPoint(x: r.minX + u * 0.55, y: r.maxY - u * 0.4), radius: u * 0.4, startAngle: .degrees(90), endAngle: .degrees(-180), clockwise: false)
-        p.move(to: CGPoint(x: r.minX + u * 0.55, y: r.maxY))
-        p.addArc(center: CGPoint(x: r.minX + u * 1.1, y: r.maxY - u * 0.5), radius: u * 0.5, startAngle: .degrees(180), endAngle: .degrees(-90), clockwise: false)
-        p.addArc(center: CGPoint(x: r.minX + u * 1.1, y: r.maxY - u * 0.62), radius: u * 0.2, startAngle: .degrees(-90), endAngle: .degrees(120), clockwise: false)
-        return p
     }
 }

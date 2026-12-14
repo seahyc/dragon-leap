@@ -103,5 +103,16 @@ expect(R.decompose(choice: "layer-mullvad", vias: ["layer-mullvad": "de-home", "
 expect(R.qualityKey(exit: "de-home", road: "oracle", layer: "warp", exits: reg) == "warp>de-home-oracle", "quality per exit, road and layer")
 expect(R.qualityKey(exit: "de-home", road: "oracle", layer: "layer-mullvad", exits: reg) != R.qualityKey(exit: "de-home", road: "oracle", layer: "warp", exits: reg), "layers measured apart")
 
+// marks: a picture per exit, from its words, or the user's own
+expect(Marks.of("sg-home") == "🏯" && Marks.of("home") == "🏯", "home -> 🏯")
+expect(Marks.of("de-office") == "🏢" && Marks.of("work") == "🏢", "office/work -> 🏢")
+expect(Marks.of("vps") == "☁️" && Marks.of("jp-cloud") == "☁️", "cloud machine -> ☁️")
+expect(Marks.of("tokyo") == "🏮" && Marks.of("homestead") == "🏮", "unknown -> 🏮; whole words only")
+expect(Marks.of("home-oracle") == "🏯", "a relay copy keeps its exit's mark")
+expect(Marks.of("home", override: "🐼") == "🐼", "the user's own wins")
+expect(Marks.of("home", override: "🇸🇬") == "🇸🇬", "a flag is one picture")
+expect(Marks.of("home", override: "家") == "家", "a single character works too")
+expect(Marks.of("home", override: "ab") == "🏯" && Marks.of("home", override: "") == "🏯", "anything longer or empty falls back")
+
 print(failures == 0 ? "Selection: all passed" : "Selection: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
