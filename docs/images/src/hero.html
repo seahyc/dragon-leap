@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;900&family=Cormorant+Garamond:wght@500;600;700&display=block" rel="stylesheet">
+<link rel="stylesheet" href="motifs.css">
+<style>
+  * { box-sizing:border-box; margin:0; }
+  body { width:1200px; height:560px; overflow:hidden; position:relative; font-family:"Noto Serif SC",serif; }
+  .bg { position:absolute; inset:0; }
+  /* palace gate on the left: studs fade out toward the panel */
+  .gate { position:absolute; left:0; top:78px; width:640px; bottom:60px; opacity:.16;
+          -webkit-mask-image:linear-gradient(90deg,#000 0%,#000 55%,transparent 100%); }
+  /* roof: glazed yellow tiles, then a painted beam with a gold key-fret */
+  .roof { position:absolute; left:0; right:0; top:0; height:38px;
+          background: repeating-linear-gradient(90deg,#B98418 0 3px,#E9B83E 3px 19px,#F6D77E 19px 22px,#E9B83E 22px 26px);
+          box-shadow: inset 0 -6px 8px rgba(90,50,0,.35); }
+  .tiles { position:absolute; left:0; right:0; top:30px; height:16px;
+           background: radial-gradient(circle at 13px 6px,#F6D77E 0,#D9A93A 5px,#8C6418 7px,transparent 7.5px) repeat-x; background-size:26px 16px; }
+  .beam { position:absolute; left:0; right:0; top:44px; height:34px; background:linear-gradient(#24665F,#1A4D48);
+          border-top:1px solid #0E2E2B; border-bottom:2px solid #0E2E2B; }
+  .beam .fret { position:absolute; left:0; right:0; top:10px; }
+  .watermark { position:absolute; left:250px; top:40px; font:900 470px/1 "Noto Serif SC"; color:#F2CF6B; opacity:.05; }
+  .copy { position:absolute; left:64px; top:104px; width:560px; }
+  .zhrow { display:flex; align-items:center; gap:26px; }
+  .zh { font:900 108px/1 "Noto Serif SC"; color:#F2CF6B; letter-spacing:.06em;
+        text-shadow:0 2px 0 #9C7420, 0 6px 14px rgba(60,0,4,.55); }
+  .en { font:600 26px "Cormorant Garamond"; color:#F4E8D0; letter-spacing:.42em; margin-top:16px; }
+  .tag { font:400 21px/1.6 "Noto Serif SC"; color:#FBE7D2; margin-top:14px; max-width:500px; }
+  .plaques { display:flex; gap:10px; margin-top:26px; }
+  .plaque { font:600 16px "Noto Serif SC"; color:#F2CF6B; padding:8px 16px; white-space:nowrap; text-align:center; border:1px solid rgba(242,207,107,.7);
+            outline:1px solid rgba(242,207,107,.3); outline-offset:3px; background:rgba(60,0,4,.18); }
+  .plaque small { display:block; font:500 13px "Cormorant Garamond"; letter-spacing:.06em; color:#F4E8D0; opacity:.85; margin-top:1px; }
+  .menubar { position:absolute; left:690px; right:-2px; top:86px; height:30px; background:rgba(255,248,238,.88);
+             display:flex; align-items:center; justify-content:flex-end; gap:20px; padding-right:28px;
+             font:13.5px -apple-system,"Helvetica Neue",Arial,sans-serif; color:#1b1b1b; border-radius:8px 0 0 8px;
+             box-shadow:0 6px 18px rgba(40,0,0,.3); }
+  .menubar .ico { width:18px; height:14px; border-radius:3px; background:#1b1b1b; opacity:.5; }
+  .menubar .wifi { width:18px; height:14px; border-radius:9px 9px 2px 2px; border:2.5px solid #1b1b1b; border-bottom:none; opacity:.55; }
+  .menubar .dragon { font:900 13px "Noto Serif SC"; color:#F2CF6B; background:#B3141B; width:22px; height:20px; border-radius:3px;
+                     display:grid; place-items:center; box-shadow: inset 0 0 0 1.5px #B3141B, inset 0 0 0 2.4px #F2CF6B, 0 0 0 5px rgba(255,255,255,.55); }
+  .panel { position:absolute; left:820px; top:124px; width:300px; filter: drop-shadow(0 26px 40px rgba(50,0,4,.55)) drop-shadow(0 2px 6px rgba(0,0,0,.25)); }
+  .panel img { width:100%; display:block; }
+  .clouds { position:absolute; left:-30px; bottom:30px; }
+  .clouds2 { position:absolute; left:470px; bottom:40px; opacity:.6; }
+  .base { position:absolute; left:0; right:0; bottom:0; height:30px; background:#5E070B; border-top:2px solid #3E0407; }
+  .base .fret { position:absolute; left:0; right:0; top:8px; }
+</style></head><body>
+<div class="bg lacquer"></div>
+<div class="gate studs"></div>
+<div class="watermark">龍</div>
+<div class="roof"></div><div class="tiles"></div>
+<div class="beam"><div class="fret"></div></div>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <filter id="worn" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="3.2"/>
+    </filter>
+    <g id="cloud" fill="none" stroke-linecap="round">
+      <path d="M14 52 C 6 52, 6 40, 16 40 C 14 30, 26 24, 34 30 C 36 18, 56 16, 60 28 C 68 22, 82 26, 80 38 C 92 36, 98 50, 86 52 Z"/>
+      <path d="M40 46 A10 10 0 1 1 52 36 A7 7 0 1 1 44 42 A4 4 0 1 1 49 38"/>
+      <path d="M70 47 A7 7 0 1 0 62 40 A4.5 4.5 0 1 0 67 44"/>
+      <path d="M86 52 C 104 52, 112 46, 130 50"/>
+      <path d="M22 46 A5 5 0 1 1 27 41"/>
+    </g>
+  </defs>
+</svg>
+
+<div class="copy">
+  <div class="zhrow">
+    <div class="zh">龙跳墙</div>
+    <!-- 阴文 seal: paper-coloured characters cut into vermilion, read right column first -->
+    <svg width="92" height="92" viewBox="0 0 92 92" filter="url(#worn)">
+      <rect x="2" y="2" width="88" height="88" rx="5" fill="#8E0C12" stroke="#F4E8D0" stroke-width="3"/>
+      <rect x="9" y="9" width="74" height="74" rx="2" fill="none" stroke="#F4E8D0" stroke-width="1.2"/>
+      <g font-family="Noto Serif SC" font-weight="900" font-size="31" fill="#F4E8D0" text-anchor="middle">
+        <text x="64" y="42">龙</text><text x="64" y="76">跳</text>
+        <text x="28" y="42">墙</text><text x="28" y="76">印</text>
+      </g>
+    </svg>
+  </div>
+  <div class="en">DRAGONLEAP</div>
+  <div class="tag">Your own internet on your Mac, wherever you are, through a router you already own.</div>
+  <div class="plaques"><span class="plaque">WireGuard<small>加密隧道</small></span><span class="plaque">本地直连<small>local stays local</small></span><span class="plaque">它问，你定<small>it asks, you decide</small></span></div>
+</div>
+
+<svg class="clouds" width="300" height="98" viewBox="0 0 140 46"><use href="#cloud" transform="translate(0,-14)" stroke="#E2B44A" stroke-width="1.6" fill="#9E1016"/></svg>
+<svg class="clouds2" width="260" height="86" viewBox="0 0 140 46"><use href="#cloud" transform="translate(0,-14)" stroke="#E2B44A" stroke-width="1.6"/></svg>
+
+<div class="menubar"><span class="ico"></span><span class="wifi"></span><span class="dragon">龙</span><span>Mon 14 Dec&nbsp;&nbsp;9:41</span></div>
+<div class="panel"><img src="../proposal-light.png" alt=""></div>
+<div class="base"><div class="fret"></div></div>
+</body></html>

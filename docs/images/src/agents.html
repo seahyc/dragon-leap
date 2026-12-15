@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Serif+SC:wght@600;900&family=Cormorant+Garamond:wght@600&family=Noto+Sans+SC:wght@400;500&display=block" rel="stylesheet">
+<link rel="stylesheet" href="motifs.css">
+<style>
+  * { box-sizing:border-box; margin:0; }
+  body { width:1200px; height:560px; position:relative; overflow:hidden; font-family:"Noto Serif SC",serif; }
+  .bg { position:absolute; inset:0; }
+  .frame { position:absolute; inset:16px; border:2px solid var(--jin); outline:1px solid rgba(242,207,107,.4); outline-offset:-8px; }
+  .frame .fret { position:absolute; left:12px; right:12px; }
+  .frame .fret.t { top:12px; } .frame .fret.b { bottom:12px; transform:scaleY(-1); }
+  /* gold corner brackets, like the bronze fittings on a lacquer cabinet */
+  .corner { position:absolute; width:46px; height:46px; border:3px solid var(--jin); }
+  .c1 { left:8px; top:8px; border-right:none; border-bottom:none; } .c2 { right:8px; top:8px; border-left:none; border-bottom:none; }
+  .c3 { left:8px; bottom:8px; border-right:none; border-top:none; } .c4 { right:8px; bottom:8px; border-left:none; border-top:none; }
+  .head { position:absolute; left:0; right:0; top:52px; text-align:center; color:var(--jin-lit); }
+  .head b { font:900 26px "Noto Serif SC"; letter-spacing:.3em; }
+  .head span { display:block; font:600 14px "Cormorant Garamond"; letter-spacing:.34em; color:#F4E8D0; opacity:.85; margin-top:2px; }
+  .term { position:absolute; left:80px; right:80px; top:130px; bottom:56px; background:#140A0B; border:1px solid #5a2a2c;
+          box-shadow: 0 0 0 4px rgba(217,169,58,.35), 0 20px 50px rgba(30,0,0,.5); border-radius:6px; overflow:hidden; }
+  .bar { height:34px; display:flex; align-items:center; gap:8px; padding:0 14px; background:#24100F; border-bottom:1px solid #4a2426; }
+  .dot { width:11px; height:11px; border-radius:50%; background:#5a3a3c; }
+  .bar .t { margin-left:10px; color:#C9A6A0; font:13px "JetBrains Mono"; }
+  pre { font:14.5px/1.62 "JetBrains Mono","Noto Sans SC",monospace; color:#E8DCD5; padding:14px 22px; white-space:pre; }
+  .p { color:#F2CF6B; } .c { color:#fff; font-weight:600; }
+  .m { color:#8f7c77; } .g { color:#5BD39A; } .r { color:#FF6B6B; } .note { color:#C9A6A0; font-style:italic; }
+  .seal { position:absolute; right:104px; bottom:74px; }
+  .cloud { position:absolute; opacity:.8; }
+</style></head><body>
+<div class="bg lacquer"></div>
+<div class="frame"><div class="fret t"></div><div class="fret b"></div></div>
+<div class="corner c1"></div><div class="corner c2"></div><div class="corner c3"></div><div class="corner c4"></div>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+  <filter id="worn"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4"/></filter>
+  <g id="cloud" fill="none" stroke-linecap="round">
+    <path d="M14 52 C 6 52, 6 40, 16 40 C 14 30, 26 24, 34 30 C 36 18, 56 16, 60 28 C 68 22, 82 26, 80 38 C 92 36, 98 50, 86 52 Z"/>
+    <path d="M40 46 A10 10 0 1 1 52 36 A7 7 0 1 1 44 42 A4 4 0 1 1 49 38"/>
+    <path d="M70 47 A7 7 0 1 0 62 40 A4.5 4.5 0 1 0 67 44"/>
+    <path d="M86 52 C 104 52, 112 46, 130 50"/>
+    <path d="M22 46 A5 5 0 1 1 27 41"/>
+  </g>
+</defs></svg>
+<svg class="cloud" style="left:70px;top:48px" width="170" height="56" viewBox="0 14 140 46"><use href="#cloud" stroke="#E2B44A" stroke-width="1.5"/></svg>
+<svg class="cloud" style="right:70px;top:48px;transform:scaleX(-1)" width="170" height="56" viewBox="0 14 140 46"><use href="#cloud" stroke="#E2B44A" stroke-width="1.5"/></svg>
+
+<div class="head"><b>龙听号令</b><span>YOUR AGENTS ASK · YOU DECIDE</span></div>
+
+<div class="term"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">claude — ~/work</span></div>
+<pre><span class="note"># An agent's image uploads keep timing out. It checks the network before blaming the API.</span>
+<span class="p">$</span> <span class="c">dragonctl status</span>
+Home by relay (app) · <span class="g">working</span> · packets 1380 B, <span class="r">loss 18%</span>, upload 24 KB/s, download 310 KB/s
+
+<span class="p">$</span> <span class="c">dragonctl routes</span>
+network: hotel Wi-Fi
+seen:  AS64500  Example CDN      direct  <span class="g">38 ms</span>   exit <span class="r">290 ms</span>   (14 samples)
+seen:  AS64501  Example Cloud    direct <span class="r">310 ms</span>   exit <span class="g">120 ms</span>   (14 samples)
+
+<span class="p">$</span> <span class="c">dragonctl propose AS64500 --why "direct 38 ms, exit 290 ms" --by claude</span>
+ok asn:64500   <span class="m"># now waiting in your menu bar: 以后直连 / 保持现状</span>
+<span class="note"># The agent asks. You tap. Nothing changes without your yes.</span></pre></div>
+
+<svg class="seal" width="48" height="84" viewBox="0 0 48 84" filter="url(#worn)">
+  <rect x="2" y="2" width="44" height="80" rx="4" fill="#B3141B" stroke="#F4E8D0" stroke-width="2"/>
+  <g font-family="Noto Serif SC" font-weight="900" font-size="28" fill="#F4E8D0" text-anchor="middle">
+    <text x="24" y="38">准</text><text x="24" y="72">奏</text>
+  </g>
+</svg>
+</body></html>
