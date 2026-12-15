@@ -65,6 +65,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
     var busy = false { didSet { model.busy = busy } }
     var troubleSince: Date?
     var notifiedAt: [String: Date] = [:]
+    var drawn: (on: Bool, trouble: Bool)?
 
     // 龙 in a rounded tile. On: a lucky-red tile with a gold glyph (in colour, the one moment it
     // should stand out). Off: an outline that follows the menu bar's own colour. Trouble: a dot
@@ -552,7 +553,11 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
 
     func draw() {
         let on = engine.choice != "none"
-        item.button?.image = icon(on: on, trouble: (on && ["trouble", "offline"].contains(engine.health)) || !installer.problem.isEmpty)
+        let trouble = (on && ["trouble", "offline"].contains(engine.health)) || !installer.problem.isEmpty
+        if drawn?.on != on || drawn?.trouble != trouble {
+            item.button?.image = icon(on: on, trouble: trouble)
+            drawn = (on, trouble)
+        }
         item.button?.toolTip = model.headline + " · " + model.subline
         item.button?.appearsDisabled = busy
         model.changed()
