@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the DragonLeap DDNS updater every 90 seconds
+
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=90
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target
