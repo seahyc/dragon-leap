@@ -38,6 +38,9 @@ final class PacketSize {
         var lossAtUpload: Int?      // loss when that upload ran: a big change means measure again
         var downloadKBps: Int?      // from the last 5 MB download, run with the upload
         var downloadAt: Double?
+        var lossBigPct: Double?     // loss of packets as big as the tunnel carries (the small pings above read low when big ones are dropped)
+        var lossBySize: [String: Double]?   // percent per packet size, from the last sweep (only run when something is lost)
+        var sweptAt: Double?
         var measured: Double
     }
     struct State: Codable {
@@ -149,11 +152,25 @@ final class PacketSize {
             // loss and round trip on every check (20 pings in full, 6 in light, blended), and the
             // 1.5 MB upload when PacketPolicy.uploadDue says the last one is old or the road moved
             let oq = qkey.flatMap { self.state.quality[$0] }
-            let (sample, rtt) = Self.loss(host, count: full ? 20 : 6)
+            // The small pings run beside the same number of big ones: loss that grows with size shows
+            // only in the big ones.
+            var small: (Int, Int?) = (0, nil), bigSample = 0.0
+            DispatchQueue.concurrentPerform(iterations: 2) { i in
+                if i == 0 { small = Self.loss(host, count: full ? 20 : 6) }
+                else { bigSample = Self.lossRate(host, size: current, count: full ? 50 : 15).0 }
+            }
+            let (sample, rtt) = small
             let lossNow = full ? sample : PacketPolicy.blendLoss(old: oq?.lossPct, sample: sample)
+            let bigNow = full ? bigSample : (oq?.lossBigPct.map { ($0 + bigSample) / 2 } ?? bigSample)
             var nq = Quality(lossPct: lossNow, rttMs: rtt ?? oq?.rttMs, uploadKBps: oq?.uploadKBps, uploadOK: oq?.uploadOK,
                              uploadAt: oq?.uploadAt, lossAtUpload: oq?.lossAtUpload,
-                             downloadKBps: oq?.downloadKBps, downloadAt: oq?.downloadAt, measured: now)
+                             downloadKBps: oq?.downloadKBps, downloadAt: oq?.downloadAt,
+                             lossBigPct: bigNow, lossBySize: oq?.lossBySize, sweptAt: oq?.sweptAt, measured: now)
+            // Something is being lost: find out how it depends on packet size (all sizes at once, 150 pings each).
+            if full && PacketPolicy.sweepDue(small: sample, big: bigSample) && !metered {
+                nq.lossBySize = Self.lossSweep(host, sizes: PacketPolicy.sweepSizes(current: current))
+                nq.sweptAt = now
+            }
             // the 5 MB download rides the same rule (and the same throw-away if the exit changes meanwhile)
             if PacketPolicy.uploadDue(now: now, uploadAt: oq?.uploadAt, lossAtUpload: oq?.lossAtUpload, loss: lossNow, metered: metered)
                 || PacketPolicy.downloadMissing(uploadAt: oq?.uploadAt, downloadAt: oq?.downloadAt, metered: metered) {
@@ -202,6 +219,31 @@ final class PacketSize {
             if replies(host, size: mid, interface: interface) { lo = mid } else { hi = mid }
         }
         return lo
+    }
+
+    /// Percent of `count` pings lost at `size` bytes (the whole IP packet, Don't Fragment), to a tenth,
+    /// and the average round trip. Pings are 0.2 s apart.
+    static func lossRate(_ host: String, size: Int, count: Int) -> (Double, Int?) {
+        let r = Engine.run("/sbin/ping", ["-c", String(count), "-i", "0.2", "-t", "8", "-q", "-D", "-s", String(size - 28), host])
+        var loss = 100.0, rtt: Int?
+        for line in r.split(separator: "\n") {
+            if line.contains("packet loss"), let part = line.split(separator: ",").first(where: { $0.contains("packet loss") }),
+               let v = Double(part.trimmingCharacters(in: .whitespaces).split(separator: "%").first ?? "") { loss = v }
+            if line.contains("min/avg/max"), let nums = line.split(separator: "=").last?.split(separator: "/"), nums.count >= 2 {
+                rtt = Double(nums[1].trimmingCharacters(in: .whitespaces)).map { Int($0.rounded()) }
+            }
+        }
+        return (loss, rtt)
+    }
+
+    /// Loss per packet size, all sizes at the same time: [size as text: percent].
+    static func lossSweep(_ host: String, sizes: [Int], count: Int = 150) -> [String: Double] {
+        var out = [Int: Double](), lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: sizes.count) { i in
+            let v = lossRate(host, size: sizes[i], count: count).0
+            lock.lock(); out[sizes[i]] = v; lock.unlock()
+        }
+        return Dictionary(uniqueKeysWithValues: out.map { (String($0.key), $0.value) })
     }
 
     /// Percentage of 20 pings lost, and the average round trip.

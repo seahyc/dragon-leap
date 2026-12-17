@@ -159,6 +159,10 @@ final class Engine {
         var loss: Int?
         var upload: Int?
         var download: Int?
+        var lossBig: Double?     // loss of full-size packets
+        var lossBySize: [String: Double]?
+        var shape: PacketPolicy.LossShape?
+        var ceiling: Int?        // KB/s one TCP stream can reach, from round trip and loss
         var measured: Double?
         var block: Block?
     }
@@ -188,6 +192,13 @@ final class Engine {
         guard let q = packets.quality(exit: key, network: packetNetwork) else { return }
         m.loss = q.lossPct; m.upload = q.uploadKBps; m.download = q.downloadKBps; m.measured = q.measured
         if let r = q.rttMs { m.ms = r; m.endToEnd = true }
+        m.lossBig = q.lossBigPct; m.lossBySize = q.lossBySize
+        if let by = q.lossBySize {
+            m.shape = PacketPolicy.lossShape(Dictionary(uniqueKeysWithValues: by.compactMap { k, v in Int(k).map { ($0, v) } }))
+        }
+        if let r = q.rttMs, let big = q.lossBigPct ?? Optional(Double(q.lossPct)) {
+            m.ceiling = PacketPolicy.streamCeilingKBps(mtu: packets.mtu(exit: key, network: packetNetwork) ?? 1396, rttMs: r, lossPct: big)
+        }
     }
 
     /// Apply three choices: one configuration to run, and the carrying table it needs (a tunnel road, or
@@ -840,6 +851,8 @@ final class Engine {
                 out["loss_pct"] = q.lossPct
                 if let u = q.uploadKBps { out["upload_kbps"] = u; out["upload_ok"] = q.uploadOK ?? false }
                 if let d = q.downloadKBps { out["download_kbps"] = d }
+                if let b = q.lossBigPct { out["loss_big_pct"] = b }
+                if let by = q.lossBySize { out["loss_by_size"] = by }
             }
         }
         if let site { out["site"] = site }
@@ -853,6 +866,10 @@ final class Engine {
             if let v = q.loss { d["loss_pct"] = v }
             if let v = q.upload { d["upload_kbps"] = v }
             if let v = q.download { d["download_kbps"] = v }
+            if let v = q.lossBig { d["loss_big_pct"] = v }
+            if let v = q.lossBySize { d["loss_by_size"] = v }
+            if let v = q.shape { d["loss_shape"] = v.rawValue }
+            if let v = q.ceiling { d["stream_ceiling_kbps"] = v }
             if let v = q.measured { d["measured_epoch"] = Int(v) }
             if let b = q.block { d["blocked"] = "\(b)" }
             return d

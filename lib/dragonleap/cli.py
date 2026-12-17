@@ -81,7 +81,7 @@ def line(s):
             m += f", checked {_ago(time.time() - s['mtu_checked_epoch'])}"
         pk.append(m)
     if s.get("loss_pct") is not None:
-        pk.append(f"loss {s['loss_pct']}%")
+        pk.append(f"loss {s['loss_pct']}%" + _big(s))
     if s.get("upload_kbps") is not None:
         pk.append(f"upload {rate(s['upload_kbps'])}" + ("" if s.get("upload_ok") else " (1.5 MB didn't finish in 40 s)"))
     if s.get("download_kbps") is not None:
@@ -114,10 +114,31 @@ def rate(kbps):
     return f"{mb:.1f} MB/s" if mb < 10 else f"{round(mb)} MB/s"
 
 
+def _pct(v):
+    return f"{v:.1f}".rstrip("0").rstrip(".") + "%"
+
+
+def _big(m):
+    """" (full-size packets 2.5%)" when big packets are lost more than the small pings show."""
+    b = m.get("loss_big_pct")
+    return f" (full-size packets {_pct(b)})" if b is not None and b >= 1 and b >= (m.get("loss_pct") or 0) + 1 else ""
+
+
+def loss_curve(m):
+    """One line: loss by packet size, what shape it has, and what that caps a single TCP stream at."""
+    by = m.get("loss_by_size")
+    if not by:
+        return ""
+    pts = " · ".join(f"{k} B {_pct(v)}" for k, v in sorted(by.items(), key=lambda kv: int(kv[0])))
+    shape = {"none": "no loss", "flat": "about the same at every size", "grows": "grows with packet size"}.get(m.get("loss_shape"), "")
+    cap = f"; one TCP stream tops out near {rate(m['stream_ceiling_kbps'])}" if m.get("stream_ceiling_kbps") else ""
+    return f"loss by size: {pts}" + (f" ({shape})" if shape else "") + cap
+
+
 def _numbers(m):
     out = ""
     if m.get("loss_pct") is not None:
-        out += f", loss {m['loss_pct']}%"
+        out += f", loss {m['loss_pct']}%" + _big(m)
     if m.get("upload_kbps") is not None:
         out += f", up {rate(m['upload_kbps'])}"
     if m.get("download_kbps") is not None:
@@ -152,6 +173,8 @@ def roads_table(s):
             ms = f"{m['ms']} ms" + ("" if m.get("end_to_end") else " to first hop") if m.get("ms") is not None else "not measured"
             why = f"  (unavailable: {m['blocked']})" if m.get("blocked") else ""
             out.append(f" {on} {r:18} {kind:22} {ms}{_numbers(m)}{why}")
+            if loss_curve(m):
+                out.append(f"     {loss_curve(m)}")
     return "\n".join(out) or "no exits"
 
 

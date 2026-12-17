@@ -24,6 +24,17 @@ expect(P.due(now: 721, connectedAt: 100, lastFull: 120, lastCheck: 700, networkC
 expect(P.due(now: 721, connectedAt: 100, lastFull: 120, lastCheck: nil, networkChanged: false, metered: true) == .none, "hotspot: 30 min")
 expect(P.due(now: 1921, connectedAt: 100, lastFull: 120, lastCheck: nil, networkChanged: false, metered: true) == .light, "hotspot after 30 min")
 
+// loss by size: which sizes to sweep, when, what the curve says, what one stream can reach
+expect(P.sweepSizes(current: 1396) == [200, 500, 800, 1000, 1200, 1396], "sweep sizes")
+expect(P.sweepSizes(current: 1220) == [200, 500, 800, 1000, 1220], "no size too close to the one in use")
+expect(P.sweepDue(small: 0, big: 2.5) && P.sweepDue(small: 2, big: 0) && !P.sweepDue(small: 0, big: 0.7), "sweep only when something is lost")
+expect(P.lossShape([200: 0, 1000: 0.7, 1396: 0.7]) == .none, "under 1%: nothing")
+expect(P.lossShape([200: 2.0, 800: 2.7, 1396: 2.7]) == .flat, "same at every size")
+expect(P.lossShape([200: 0, 800: 1.3, 1396: 5.3]) == .grows, "big packets lose more")
+expect(P.streamCeilingKBps(mtu: 1396, rttMs: 230, lossPct: 0) == nil, "no loss, no limit")
+let c = P.streamCeilingKBps(mtu: 1396, rttMs: 225, lossPct: 2.5)!
+expect((44...49).contains(c), "225 ms, 2.5% loss, 1396 B: about 46 KB/s, got \(c)")
+
 // askRoad: hourly, not when already at the ceiling
 expect(P.askRoad(now: 4000, lastRoad: 100, current: 1396, metered: false), "an hour on")
 expect(!P.askRoad(now: 1000, lastRoad: 100, current: 1396, metered: false), "too soon")

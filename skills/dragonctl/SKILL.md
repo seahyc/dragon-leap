@@ -16,6 +16,7 @@ The command line for DragonLeap (DragonLeap), a menu bar app that sends this Mac
 | `dragonctl list` | exits |
 | `dragonctl roads [--json]` | every road to every exit, with its last round trip, loss, upload and download |
 | `dragonctl layers [--json]` | every layer (外罩, e.g. WARP) set up, which one is on, and its numbers on top of the current exit and road |
+| `dragonctl roads [--json]` | every road to every exit with round trip, loss, speeds. When anything is lost it also shows loss by packet size (200 to 1400 bytes) and what one TCP stream can reach at that loss: loss that grows with size points at a size limit (a lower MTU helps), loss that is flat points at plain packet loss (repair packets or a split connection help) |
 | `dragonctl routes [--json]` | route rules, proposals waiting for the user, and measured TCP connect times direct vs through the exit, per network (ASN) and per place the Mac is (country and gateway), with the apps that use each network |
 
 ## Change (only when the user asked)

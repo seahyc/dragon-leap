@@ -9,7 +9,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.4.1"
+    MARKETING_VERSION: "0.4.2"
     CURRENT_PROJECT_VERSION: "3"   # the tunnel's build: bump to replace the running tunnel extension
     # The app's build, which Sparkle compares: the commit count on main, passed in by the scripts
     # (release.sh, install-app.sh). Kept apart from the tunnel's, so an app update doesn't swap the

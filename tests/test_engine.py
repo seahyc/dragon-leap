@@ -185,6 +185,19 @@ def test_roads_resolve_relays_and_carrier_exits_like_the_app():
             pass
 
 
+def test_roads_table_shows_loss_by_size_and_what_a_single_stream_can_reach():
+    from dragonleap import cli
+    s = {"selection": {"exit": "de-home", "road": "oracle"}, "roads": {"de-home": ["oracle"]},
+         "road_quality": {"de-home": {"oracle": {"ms": 225, "end_to_end": True, "loss_pct": 0, "loss_big_pct": 2.5,
+                                                 "loss_by_size": {"1396": 2.5, "200": 0.0, "800": 0.7},
+                                                 "loss_shape": "grows", "stream_ceiling_kbps": 46}}}}
+    t = cli.roads_table(s)
+    assert "loss 0% (full-size packets 2.5%)" in t, t
+    assert "loss by size: 200 B 0% · 800 B 0.7% · 1396 B 2.5% (grows with packet size); one TCP stream tops out near 46 KB/s" in t, t
+    quiet = {"ms": 14, "end_to_end": True, "loss_pct": 0, "loss_big_pct": 0.0}
+    assert "full-size" not in cli._numbers(quiet) and cli.loss_curve(quiet) == ""
+
+
 def test_roads_table_marks_the_current_road_and_why_others_cannot_be_used():
     s = {"selection": {"exit": "de-home", "road": "via:de-office", "warp": False},
          "roads": {"de-home": ["direct", "oracle", "via:de-office"]},

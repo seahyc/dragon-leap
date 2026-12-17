@@ -83,7 +83,7 @@ def combine(app, sites=None, app_info=None):
             "via": (app_info.get("vias") or {}).get(name),
             **{k: app_info[k] for k in ("selection", "roads", "road_quality", "layers") if k in app_info},
             "path_ms": (app_info.get("path_ms") or {}).get(name),
-            **{k: app_info[k] for k in ("mtu", "mtu_manual", "mtu_checked_epoch", "mtu_next", "loss_pct", "upload_kbps", "upload_ok", "download_kbps") if k in app_info},
+            **{k: app_info[k] for k in ("mtu", "mtu_manual", "mtu_checked_epoch", "mtu_next", "loss_pct", "upload_kbps", "upload_ok", "download_kbps", "loss_big_pct", "loss_by_size") if k in app_info},
             "sites": site_state, "updated_epoch": app_info.get("updated_epoch", 0)}
 
 

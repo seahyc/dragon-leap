@@ -85,6 +85,32 @@ enum PacketPolicy {
         return Int((Double(old) + Double(sample)) / 2)
     }
 
+    /// Packet sizes (IP bytes) for the loss-by-size sweep: a few smaller ones and the size in use.
+    static func sweepSizes(current: Int) -> [Int] {
+        (([200, 500, 800, 1000, 1200].filter { $0 < current - 40 }) + [current]).sorted()
+    }
+
+    /// Worth a sweep? Only when something is being lost: either 20 small pings or the bigger ones.
+    static func sweepDue(small: Int, big: Double) -> Bool { small >= 2 || big >= 2 }
+
+    enum LossShape: String { case none, flat, grows }
+
+    /// What the curve of loss by size says (percent per size): nothing lost, the same at every size
+    /// (loss per packet, so lower MTU or repair packets help the same way), or more on big packets
+    /// (a size-based limit, so a lower MTU helps). 150 pings a size is only good to about 2 points,
+    /// so "grows" needs 3 points between the smallest and the biggest size.
+    static func lossShape(_ curve: [Int: Double]) -> LossShape {
+        guard let lo = curve.keys.min(), let hi = curve.keys.max(), let top = curve.values.max(), top >= 1 else { return .none }
+        return curve[hi]! - curve[lo]! >= 3 ? .grows : .flat
+    }
+
+    /// What one TCP stream can reach over a road with this round trip and loss (Mathis et al.: rate is
+    /// about 1.22 x MSS / (RTT x sqrt(loss))), in KB/s. Nil when nothing is lost (the formula has no limit).
+    static func streamCeilingKBps(mtu: Int, rttMs: Int, lossPct: Double) -> Int? {
+        guard lossPct > 0, rttMs > 0, mtu > 40 else { return nil }
+        return Int(1.22 * Double(mtu - 40) / (Double(rttMs) / 1000 * (lossPct / 100).squareRoot()) / 1000)
+    }
+
     /// Measure the 1.5 MB upload again? Daily; sooner when loss has moved by 10 points or more since
     /// that upload (the road changed), at most every 10 minutes; never on a phone hotspot.
     static func uploadDue(now: Double, uploadAt: Double?, lossAtUpload: Int?, loss: Int, metered: Bool) -> Bool {
