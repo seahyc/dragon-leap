@@ -1,12 +1,12 @@
-<p align="center"><img src="docs/images/hero.png" alt="龙跳墙 DragonLeap: the panel hanging from the 龙 in the menu bar, connected home through a relay, with a suggestion to send a CDN direct" width="100%"></p>
+<p align="center"><img src="docs/images/hero.png" alt="DragonLeap: the panel hanging from the 龙 in the menu bar, connected home through a relay, with a suggestion to send a CDN direct" width="100%"></p>
 
-# 龙跳墙 DragonLeap
+# DragonLeap
 
 DragonLeap is a menu bar app for macOS that sends your Mac's internet through a router you already own, over WireGuard. Your home router, your office router, a Raspberry Pi under the TV. Sit in a hotel or on café Wi-Fi abroad and your Mac reaches the internet the way it does at home.
 
-I built it for myself. I spend long stretches behind the Great Firewall, and my coding agents run requests that last for hours. One dropped connection throws away the whole request. A VPN can say "connected" while nothing gets through, so DragonLeap checks that an exit actually carries traffic and tells you when it doesn't.
+I built it for myself. I spend long stretches on hotel and café Wi-Fi, and my coding agents run requests that last for hours. One dropped connection throws away the whole request. A VPN can say "connected" while nothing gets through, so DragonLeap checks that an exit actually carries traffic and tells you when it doesn't.
 
-There are no servers to rent and no accounts. The app talks only to routers you add.
+There are no servers to rent and no accounts. The app talks only to routers you add. There's a short write-up with more pictures on the [project page](https://seahyingcong.com/making/dragonleap/).
 
 <p align="center">
   <img src="docs/images/panel-light.png" alt="The panel: connected to 家 (home) through a relay, other exits below, and one row per road with its round trip and loss" width="290">
@@ -39,11 +39,11 @@ Click the 龙 again and flip the switch. The header turns red and gold, and the 
 
 ## How it works
 
-<p align="center"><img src="docs/images/how-it-works.png" alt="两条路, two roads out of your Mac: local sites go direct over the local network, everything else goes through a WireGuard tunnel to your home router" width="100%"></p>
+<p align="center"><img src="docs/images/how-it-works.png" alt="Two roads out of your Mac: local sites go direct over the local network, everything else goes through a WireGuard tunnel to your home router" width="100%"></p>
 
 DragonLeap gives your Mac two roads.
 
-Sites hosted in the country you're in, like Meituan and AMAP in China, go straight out over the local network. Sending them on a round trip through your exit would only make them slow. DragonLeap works out where you are from Cloudflare's trace page, then loads that country's address list from [ipdeny.com](https://www.ipdeny.com). This works in any country and you can switch it off (right-click › 本地流量直连).
+Sites hosted in the country you're in, like a local bank or a maps app, go straight out over the local network. Sending them on a round trip through your exit would only make them slow. DragonLeap works out where you are from Cloudflare's trace page, then loads that country's address list from [ipdeny.com](https://www.ipdeny.com). This works in any country and you can switch it off (right-click › 本地流量直连).
 
 Everything else goes through an encrypted WireGuard tunnel to your router, and from there to the internet. To the rest of the world you look like you're at home.
 
