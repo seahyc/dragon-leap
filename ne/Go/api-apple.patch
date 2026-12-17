@@ -1,0 +1,43 @@
+diff --git a/Sources/WireGuardKitGo/api-apple.go b/Sources/WireGuardKitGo/api-apple.go
+index 5d24982..53ebb6d 100644
+--- a/Sources/WireGuardKitGo/api-apple.go
++++ b/Sources/WireGuardKitGo/api-apple.go
+@@ -25,7 +25,6 @@ import (
+ 	"unsafe"
+ 
+ 	"golang.org/x/sys/unix"
+-	"golang.zx2c4.com/wireguard/conn"
+ 	"golang.zx2c4.com/wireguard/device"
+ 	"golang.zx2c4.com/wireguard/tun"
+ )
+@@ -107,7 +106,13 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
+ 		return -1
+ 	}
+ 	logger.Verbosef("Attaching to interface")
+-	dev := device.NewDevice(tun, conn.NewStdNetBind(), logger)
++	bind, err := innerBind(logger) // via.go
++	if err != nil {
++		logger.Errorf("Unable to start the outer tunnel: %v", err)
++		unix.Close(dupTunFd)
++		return -1
++	}
++	dev := device.NewDevice(tun, bind, logger)
+ 
+ 	err = dev.IpcSet(C.GoString(settings))
+ 	if err != nil {
+@@ -141,6 +146,7 @@ func wgTurnOff(tunnelHandle int32) {
+ 	}
+ 	delete(tunnelHandles, tunnelHandle)
+ 	dev.Close()
++	closeVia()
+ }
+ 
+ //export wgSetConfig
+@@ -180,6 +186,7 @@ func wgBumpSockets(tunnelHandle int32) {
+ 		return
+ 	}
+ 	go func() {
++		bumpVia()
+ 		for i := 0; i < 10; i++ {
+ 			err := dev.BindUpdate()
+ 			if err == nil {

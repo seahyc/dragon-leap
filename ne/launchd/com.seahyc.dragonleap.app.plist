@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Run the Dragon Leap menu app at login, and bring it back if it is killed or crashes.
+     Quit from its menu exits cleanly (status 0) and stays quit until the next login.
+     The app only re-applies the user's saved choice: restarting it never picks an exit
+    , and ThrottleInterval bounds any crash loop. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.seahyc.dragonleap.app</string>
+  <key>ProgramArguments</key>
+  <array><string>/Applications/DragonLeap.app/Contents/MacOS/DragonLeap</string></array>
+  <!-- Listed under DragonLeap in System Settings › Login Items, not as "bash". -->
+  <key>AssociatedBundleIdentifiers</key><string>com.seahyc.dragonleap</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>

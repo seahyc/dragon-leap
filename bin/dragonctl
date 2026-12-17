@@ -1,0 +1,49 @@
+#!/bin/bash
+# dragonctl: choose this Mac's internet exit. The menu bar app and agents use it too.
+#   dragonctl status [--json]   what's applied right now, in one line (instant)
+#   dragonctl on <exit> [--road direct|oracle|office] [--layer <name>|off]   go out through that exit (e.g. home, office)
+#   dragonctl road [<road>]     how packets reach the exit: direct, a relay (oracle), or inside another exit (office)
+#   dragonctl roads [--json]    every road to every exit, with its last round trip and loss
+#   dragonctl layer [<name>|off]   外罩: a layer on top of the exit (e.g. warp: sites see Cloudflare, not the exit)
+#   dragonctl layers [--json]   every layer set up, with its last round trip, loss, upload and download
+#   dragonctl warp [on|off]     same as layer warp|off
+#   dragonctl off               direct connection; stays off until you pick an exit
+#   dragonctl list              exits
+#   dragonctl doctor [--json]   slow, thorough check: DNS, AI API hosts, upload, packet size, verdict
+# Routes (what skips the exit; the app measures, you or an agent decide):
+#   dragonctl routes [--json]   rules, open proposals, and direct-vs-exit timings on this network
+#   dragonctl rule add <example.com|1.2.3.0/24|AS64500> [--why ..] | rule rm <rule>
+#   dragonctl propose <rule> --why "..." [--by name]   ask the user in the panel
+#   dragonctl answer <proposal id> yes|no              relay the user's answer
+#   dragonctl sample            measure now instead of in the next five minutes
+# Advanced:
+#   dragonctl ip                public IP and country (network call)
+#   dragonctl add <name> <WireGuard conf> | remove <name>
+#   dragonctl layer add <name> <WireGuard conf>   another layer (provider, account or region); off until picked
+#   dragonctl relay add <name> <host:port> --for <exit>   a UDP relay in front of an exit: a new road to it
+#   dragonctl via [<exit> <through|none>]   a tunnel inside a tunnel, e.g. `via home office` (or: on home --road office)
+#   dragonctl mark <exit> [emoji|auto]   the exit's picture in the panel (default: 🏯 home, 🏢 office, ☁️ vps, 🏮 else)
+#   dragonctl endpoint6 <exit> <host:port|off>   IPv6 front door, used when the network has IPv6
+#   dragonctl version           app, tunnel and dragonctl versions; `dragonctl update` checks now
+#   dragonctl mcp               MCP server on stdio (status, doctor, on, road, roads, layer, layers, relay_add, warp, off, routes)
+set -euo pipefail
+export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+# This copy may live inside the signed app (it updates with it): never write .pyc files there.
+export PYTHONDONTWRITEBYTECODE=1
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+
+case "${1:-}" in
+  status|on|off|road|roads|relay|warp|layer|layers|list|routes|rule|propose|answer|sample|add|remove|via|endpoint6|mark) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli "$@" ;;
+  doctor) shift; PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli doctor "$@" ;;
+  ip) curl -s -m 10 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc)=' | paste -sd' ' - ;;
+  version)
+    P=/Applications/DragonLeap.app/Contents/Info.plist
+    v() { /usr/libexec/PlistBuddy -c "Print $1" "$P" 2>/dev/null || echo "?"; }
+    echo "app $(v CFBundleShortVersionString) (build $(v CFBundleVersion)), tunnel build $(v DragonLeapTunnelBuild)"
+    where="dragonctl: $ROOT"
+    [[ "$ROOT" == /Applications/* ]] && where+=" (inside the app, updates with it)"
+    echo "$where" ;;
+  update) open -g "dragonleap://update" && echo "checking for an update; it installs when the tunnel is quiet" ;;
+  mcp) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.mcp ;;
+  *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -1,0 +1,142 @@
+# Dragon Leap, Network Extension engine. Generate the Xcode project with: xcodegen generate
+name: DragonLeap
+options:
+  bundleIdPrefix: com.seahyc
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.4.2"
+    CURRENT_PROJECT_VERSION: "3"   # the tunnel's build: bump to replace the running tunnel extension
+    # The app's build, which Sparkle compares: the commit count on main, passed in by the scripts
+    # (release.sh, install-app.sh). Kept apart from the tunnel's, so an app update doesn't swap the
+    # extension (and drop the tunnel) unless the tunnel itself changed.
+    APP_BUILD: "1"
+    DEVELOPMENT_TEAM: 93MG78A4J4  # paid Apple Developer Program team
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+
+packages:
+  # wireguard-apple at a pinned commit, fetched by scripts/fetch-wireguardkit.sh (see why there).
+  WireGuardKit:
+    path: Vendor/wireguard-apple
+  # Self-update (App/Updater.swift).
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    majorVersion: "2.6.0"
+
+targets:
+  # Builds libwg-go.a (the Go half of WireGuardKit) with make: the external build target that
+  # wireguard-apple's README describes. Make gets the build settings in its environment and writes
+  # the library to the configuration build dir, which is on the linker's search path.
+  WireGuardGoBridge:
+    type: ""
+    platform: macOS
+    legacy:
+      toolPath: /usr/bin/make
+      arguments: $(ACTION)
+      workingDirectory: $(PROJECT_DIR)/Vendor/wireguard-apple/Sources/WireGuardKitGo
+      passSettings: true
+    settings:
+      base:
+        SDKROOT: macosx
+
+  DragonLeapTunnel:
+    type: system-extension
+    platform: macOS
+    sources:
+      - Tunnel
+      - Shared
+    dependencies:
+      - target: WireGuardGoBridge
+      - package: WireGuardKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.seahyc.dragonleap.tunnel
+        PRODUCT_NAME: $(PRODUCT_BUNDLE_IDENTIFIER)   # system extensions are named after their bundle ID
+        PRODUCT_MODULE_NAME: DragonLeapTunnel
+        SWIFT_OBJC_BRIDGING_HEADER: Tunnel/Bridging.h
+        SKIP_INSTALL: YES
+        # packet-tunnel-provider, the value Development profiles allow. Xcode's Developer ID export
+        # (scripts/release.sh) turns it into packet-tunnel-provider-systemextension when it re-signs.
+        CODE_SIGN_ENTITLEMENTS: Tunnel/DragonLeapTunnel.entitlements
+    info:
+      path: Tunnel/Info.plist
+      properties:
+        CFBundleDisplayName: DragonLeap 隧道
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"   # sysextd replaces the running extension only when this grows
+        # sysextd compares this too: keep it fixed (XcodeGen's 1.0), so an app release with a new
+        # MARKETING_VERSION doesn't swap the extension. Only CFBundleVersion moves the tunnel.
+        CFBundleShortVersionString: "1.0"
+        CFBundlePackageType: SYSX   # sysextd rejects the bundle without it
+        NSSystemExtensionUsageDescription: 让这台 Mac 经你选的 WireGuard 出口上网。
+        NetworkExtension:
+          NEMachServiceName: 93MG78A4J4.com.seahyc.dragonleap.tunnel
+          NEProviderClasses:
+            com.apple.networkextension.packet-tunnel: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+
+  DragonLeap:
+    type: application
+    platform: macOS
+    sources:
+      - App
+      - Shared
+    dependencies:
+      - target: DragonLeapTunnel
+        embed: true
+      - package: WireGuardKit
+      - package: Sparkle
+    postCompileScripts:
+      # dragonctl travels inside the app so it updates with it (App/DragonctlLink.swift).
+      - name: Bundle dragonctl
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          D="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/dragonctl"
+          rm -rf "$D" && mkdir -p "$D/bin" "$D/lib"
+          cp "$PROJECT_DIR/../bin/dragonctl" "$D/bin/"
+          rsync -a --exclude __pycache__ --exclude '*.pyc' "$PROJECT_DIR/../lib/dragonleap" "$D/lib/"
+    settings:
+      base:
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        PRODUCT_BUNDLE_IDENTIFIER: com.seahyc.dragonleap
+        PRODUCT_NAME: DragonLeap
+        CODE_SIGN_ENTITLEMENTS: App/DragonLeap.entitlements   # see the tunnel's note
+    info:
+      path: App/Info.plist
+      properties:
+        # The name in Finder, Spotlight, the menu bar and notifications.
+        CFBundleDisplayName: DragonLeap
+        CFBundleName: DragonLeap
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(APP_BUILD)"
+        DragonLeapTunnelBuild: "$(CURRENT_PROJECT_VERSION)"
+        # Self-update (App/Updater.swift): the latest GitHub release's appcast, EdDSA-signed.
+        SUFeedURL: https://github.com/seahyc/dragon-leap/releases/latest/download/appcast.xml
+        SUPublicEDKey: "nVGwoMITGJvM/Ymvurs0ub0ZMJP8g3kqq9+FLVf1ZIc="   # private half: login keychain on the release Mac, account "dragonleap"
+        SUEnableAutomaticChecks: true
+        SUAutomaticallyUpdate: true
+        SUAllowsAutomaticUpdates: true
+        SUScheduledCheckInterval: 21600
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true   # a test appcast on localhost (release.sh test-feed)
+        CFBundleDevelopmentRegion: zh_CN
+        CFBundleLocalizations: [zh-Hans]
+        LSHasLocalizedDisplayName: true
+        CFBundleIconFile: AppIcon
+        CFBundleURLTypes:
+          - CFBundleURLName: com.seahyc.dragonleap.control
+            CFBundleURLSchemes: [dragonleap]
+        LSUIElement: true
+        LSMinimumSystemVersion: "14.0"
+
+schemes:
+  DragonLeap:
+    build:
+      targets:
+        DragonLeap: all
+    run:
+      config: Debug

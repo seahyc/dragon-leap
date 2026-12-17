@@ -1,0 +1,18 @@
+/* Shared dynastic motifs for the launch pictures: 朱红 vermilion, 金 gold, 青绿 beam paint,
+   回纹 key-fret bands, 门钉 door studs, 宣纸 paper. Clouds and seals are inline SVG in each file. */
+:root {
+  --zhu:#B3141B; --zhu-deep:#7A0A0F; --zhu-lit:#D42A2A;
+  --jin:#D9A93A; --jin-lit:#F2CF6B; --jin-deep:#9C7420;
+  --qing:#1E5A55; --qing-lit:#2E7D72;
+  --mo:#1E0F0C; --xuan:#F4E8D0; --xuan-deep:#E6D3AE; --mute:#7A6355;
+  --jade:#2D7A5C;
+}
+.fret { height:14px; background-repeat:repeat-x; background-size:28px 14px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='14'%3E%3Cpath d='M0 13H28M0 1H28M3 13V4H17V10H8V7H13' fill='none' stroke='%23D9A93A' stroke-width='1.4'/%3E%3C/svg%3E"); }
+.fret.ink { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='14'%3E%3Cpath d='M0 13H28M0 1H28M3 13V4H17V10H8V7H13' fill='none' stroke='%23B3141B' stroke-width='1.4'/%3E%3C/svg%3E"); }
+.studs { background-image: radial-gradient(circle at 50% 50%, #F6D77E 0, #D9A93A 4px, #8C6418 6.5px, transparent 7.5px);
+  background-size:44px 44px; }
+.lacquer { background: radial-gradient(900px 600px at 70% 10%, #CF2026 0%, #B3141B 40%, #7A0A0F 100%); }
+.paper { background-color:var(--xuan);
+  background-image: radial-gradient(rgba(120,80,30,.05) 1px, transparent 1px), radial-gradient(rgba(120,80,30,.04) 1px, transparent 1px);
+  background-size: 7px 7px, 11px 11px; background-position: 0 0, 3px 5px; }

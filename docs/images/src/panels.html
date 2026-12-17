@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=Cormorant+Garamond:wght@600&display=block" rel="stylesheet">
+<link rel="stylesheet" href="motifs.css">
+<style>
+  * { box-sizing:border-box; margin:0; }
+  body { width:1200px; height:640px; position:relative; overflow:hidden; font-family:"Noto Serif SC",serif; }
+  .frame { position:absolute; inset:14px; border:3px solid var(--zhu); outline:1px solid var(--jin); outline-offset:-9px; }
+  .frame .fret { position:absolute; left:14px; right:14px; }
+  .frame .fret.t { top:14px; } .frame .fret.b { bottom:14px; transform:scaleY(-1); }
+  .row { position:absolute; left:58px; right:58px; top:62px; display:flex; justify-content:space-between; align-items:flex-end; }
+  figure { width:200px; text-align:center; }
+  figure img { width:200px; display:block; filter:drop-shadow(0 14px 22px rgba(90,30,10,.22)) drop-shadow(0 1px 3px rgba(0,0,0,.15)); }
+  figcaption { margin:14px -24px 0; font:600 15px "Noto Serif SC"; color:var(--zhu); letter-spacing:.12em; }
+  figcaption span { display:block; font:600 12px "Cormorant Garamond"; color:var(--mute); letter-spacing:.1em; margin-top:2px; }
+</style></head><body class="paper">
+<div class="frame"><div class="fret ink t"></div><div class="fret ink b"></div></div>
+<div class="row">
+  <figure><img src="../panel-light.png"><figcaption>腾云驾雾<span>CONNECTED</span></figcaption></figure>
+  <figure><img src="../tunnel-dark.png"><figcaption>隧道套隧道<span>EXIT INSIDE EXIT</span></figcaption></figure>
+  <figure><img src="../layer-light.png"><figcaption>外罩<span>AN OPTIONAL LAYER</span></figcaption></figure>
+  <figure><img src="../proposal-light.png"><figcaption>有条近路<span>A SHORTER ROAD, ASKED</span></figcaption></figure>
+  <figure><img src="../trouble-light.png"><figcaption>门关了<span>AN EXIT IS DOWN, YOU DECIDE</span></figcaption></figure>
+</div>
+</body></html>
