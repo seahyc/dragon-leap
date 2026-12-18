@@ -1,0 +1,11 @@
+[Unit]
+Description=Dragon Leap control plane
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/env node %h/Code/tools/dragon-leap/controlplane/server.mjs serve
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

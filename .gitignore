@@ -2,3 +2,4 @@ build/
 .DS_Store
 .worktrees/
 __pycache__/
+ios/*.xcodeproj

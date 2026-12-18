@@ -285,6 +285,61 @@ def test_terminal_output_leads_with_a_picture_but_pipes_stay_plain():
     finally:
         cli.sys.stdout = real
 
+
+def test_device_commands_talk_to_the_control_plane():
+    """dragonctl --device: right requests, readable one-liners, and an honest answer when the phone is silent."""
+    import threading, io, contextlib
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from dragonleap import device
+    seen = []
+    state = {"answer": True}
+    status = {"state": "up", "mode": "split", "network": "cellular", "exit": "home", "handshake_age_s": 7,
+              "on_demand": {"cellular": True, "wifi": False}, "enabled": True}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def reply(self, code, obj):
+            b = json.dumps(obj).encode(); self.send_response(code); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        def do_GET(self):
+            seen.append(("GET", self.path, self.headers.get("authorization")))
+            self.reply(200, {"name": "iphone", "last_seen_s_ago": 3, "status": status})
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            seen.append(("POST", self.path, body))
+            done = state["answer"]
+            self.reply(200, {"id": "c_1", "state": "done" if done else "pending", "ok": True, "device_status": dict(status, mode=body["args"].get("mode", "split")), "last_seen_s_ago": 1})
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    old = {k: os.environ.get(k) for k in ("DRAGONLEAP_CP_URL", "DRAGONLEAP_CP_TOKEN")}
+    os.environ["DRAGONLEAP_CP_URL"] = f"http://127.0.0.1:{srv.server_port}/dl"; os.environ["DRAGONLEAP_CP_TOKEN"] = "dl_abc"
+    def run(*argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            try: device.main("iphone", list(argv)); code = 0
+            except SystemExit as e: code = e.code
+        return code, buf.getvalue().strip()
+    try:
+        code, text = run("status")
+        assert code == 0 and text.startswith("iphone · tunnel up (split) on cellular via home · handshake 7 s ago · on-demand: cellular on, wifi off"), text
+        assert seen[-1] == ("GET", "/dl/v1/devices/iphone", "Bearer dl_abc")
+        code, text = run("mode", "full")
+        assert code == 0 and "(full)" in text and seen[-1][2] == {"op": "mode", "args": {"mode": "full"}, "wait": 25}, (text, seen[-1])
+        run("on-demand", "wifi", "on", "cellular", "off")
+        assert seen[-1][2]["args"] == {"wifi": True, "cellular": False}
+        state["answer"] = False
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, _ = run("down", "--wait", "1")
+        assert code == 1 and "has not answered" in err.getvalue(), err.getvalue()
+        assert run("mode", "sideways")[0] == 1
+        parked = device.line({"name": "iphone", "last_seen_s_ago": 400, "status": {"state": "parked", "park_reason": "turned down", "network": "wifi", "enabled": False, "on_demand": {}}})
+        assert "parked (turned down) on wifi" in parked and "turned down" in parked and "not answering" in parked, parked
+    finally:
+        srv.shutdown()
+        for k, v in old.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

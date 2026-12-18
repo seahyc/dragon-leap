@@ -24,6 +24,8 @@
 #   dragonctl via [<exit> <through|none>]   a tunnel inside a tunnel, e.g. `via home office` (or: on home --road office)
 #   dragonctl mark <exit> [emoji|auto]   the exit's picture in the panel (default: 🏯 home, 🏢 office, ☁️ vps, 🏮 else)
 #   dragonctl endpoint6 <exit> <host:port|off>   IPv6 front door, used when the network has IPv6
+#   dragonctl --device <name> status|up|down|mode split|full|on-demand cellular|wifi on|off   another device (the iPhone), through the control plane
+#   dragonctl devices           every enrolled device and what it is doing
 #   dragonctl version           app, tunnel and dragonctl versions; `dragonctl update` checks now
 #   dragonctl mcp               MCP server on stdio (status, doctor, on, road, roads, layer, layers, relay_add, warp, off, routes)
 set -euo pipefail
@@ -33,7 +35,7 @@ export PYTHONDONTWRITEBYTECODE=1
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 
 case "${1:-}" in
-  status|on|off|road|roads|relay|warp|layer|layers|list|routes|rule|propose|answer|sample|add|remove|via|endpoint6|mark) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli "$@" ;;
+  --device|devices|status|on|off|road|roads|relay|warp|layer|layers|list|routes|rule|propose|answer|sample|add|remove|via|endpoint6|mark) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli "$@" ;;
   doctor) shift; PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli doctor "$@" ;;
   ip) curl -s -m 10 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc)=' | paste -sd' ' - ;;
   version)
@@ -45,5 +47,5 @@ case "${1:-}" in
     echo "$where" ;;
   update) open -g "dragonleap://update" && echo "checking for an update; it installs when the tunnel is quiet" ;;
   mcp) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.mcp ;;
-  *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
