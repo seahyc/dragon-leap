@@ -21,6 +21,9 @@ You reach the tailnet through a local SOCKS5 proxy (`127.0.0.1:1056` by default)
 works as usual. Setting `engine.mode = "tun"` explicitly on such a host is refused rather than
 stacked. Without another Tailscale, `auto` uses a TUN device when it has root.
 
+Run under `sudo`, `dragonctl up` refuses a key file owned by another user (so a root run cannot be tricked into
+reading someone else's file); pipe the key instead: `cat key | sudo dragonctl up --server URL --key-stdin`.
+
 The socket is `0600` root-only unless `api.group` names a group. Pairing keys are read from a
 file or stdin and never appear on a command line.
 
