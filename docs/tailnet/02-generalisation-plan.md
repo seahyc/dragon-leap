@@ -84,6 +84,10 @@ Status: implemented in this branch under `deploy/ddns/` (see its README).
   MagicDNS, pass traffic direct or via DERP, and `dragonctl status --json` reports the path
   and the failing layer. A revoked device disappears from every netmap within one poll.
 
+Status: Linux `dragonplane`, `dragond` and the `dragonctl` verbs are implemented under `tailnet/`
+(see `docs/tailnet/04-phase1-interfaces.md`). Still open: macOS `dragond`, device-code pairing,
+`serve`, subnet-route approval.
+
 ### G5. Relay fleet
 
 - Headscale's embedded DERP for the first region, `derper` for additional regions.

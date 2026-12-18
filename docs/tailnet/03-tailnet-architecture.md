@@ -111,7 +111,9 @@ component that talks to it.
 relay, relay and SSH configs point at the name. Acceptance: change the WAN address and the
 name converges within two polls without manual action.
 
-**Phase 1 — control plane + `dragond` MVP.**
+**Phase 1 — control plane + `dragond` MVP.** *Status 2026-12-18: Linux built and verified by
+`tests/tailnet/run.sh`; macOS `dragond`, the cloud relay (region 901) and device-code pairing are
+still to do. See `tailnet/README.md`.*
 - Pin Headscale and the Tailscale engine.
 - `dragonplane`: account, pairing, device registry, pre-auth keys, netmap, ACL, MagicDNS,
   API/MCP.
