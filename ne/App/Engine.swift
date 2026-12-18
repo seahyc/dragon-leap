@@ -59,10 +59,64 @@ final class Engine {
     /// On the home network itself (Wi-Fi with an address inside the home link's routes): the home
     /// link would only get in the way.
     var atHome: Bool {
-        guard let site, let m = manager(site), let text = wgQuick(m),
-              let config = try? TunnelConfiguration(fromWgQuickConfig: text, called: site) else { return false }
-        let routes = config.peers.flatMap(\.allowedIPs).filter { $0.address is IPv4Address }
-        return Self.localIPv4().contains { a in routes.contains { Self.contains($0, a) } }
+        guard homeRoutes.contains(where: { r in Self.localIPv4().contains { Self.contains(r, $0) } }) else { return false }
+        // Other networks use the same numbers (an office with a 192.168.1.x LAN): when the home gateway is
+        // known, only that gateway makes this home.
+        guard let gateway = homeGateway else { return true }
+        return Self.normMAC(PacketSize.network()) == Self.normMAC(gateway)
+    }
+    /// arp prints hardware addresses without leading zeros (0:a:b:...); the router console pads them.
+    static func normMAC(_ s: String?) -> String? {
+        guard let s else { return nil }
+        let o = s.lowercased().split(separator: ":")
+        return o.count == 6 ? o.map { String(Int($0, radix: 16) ?? 0, radix: 16) }.joined(separator: ":") : s.lowercased()
+    }
+    /// The home link's IPv4 routes.
+    private var homeRoutes: [IPAddressRange] {
+        guard let site, let m = manager(site), let text = siteFullText(m),
+              let config = try? TunnelConfiguration(fromWgQuickConfig: text, called: site) else { return [] }
+        return config.peers.flatMap(\.allowedIPs).filter { $0.address is IPv4Address }
+    }
+    /// The home link's own text, with every home route. `wgQuickConfig` (what the tunnel reads) holds the
+    /// same minus the routes the current network owns, so the extension needs no change for it.
+    private static let fullKey = "wgQuickFull"
+    private func siteFullText(_ m: NETunnelProviderManager) -> String? {
+        ((m.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?[Self.fullKey] as? String) ?? wgQuick(m)
+    }
+    /// Write the text the tunnel will read: the full home routes minus those this network owns. False when
+    /// nothing is left to carry.
+    private func carrySite(_ m: NETunnelProviderManager) -> Bool {
+        guard let proto = m.protocolConfiguration as? NETunnelProviderProtocol, var pc = proto.providerConfiguration,
+              let full = siteFullText(m), let config = try? TunnelConfiguration(fromWgQuickConfig: full, called: m.localizedDescription) else { return true }
+        let local = Self.localIPv4().map { "\($0)/32" }
+        let clash = Chain.colliding(routes: config.peers.flatMap(\.allowedIPs).map(\.stringRepresentation), local: local)
+        let peers = config.peers.map { p -> PeerConfiguration in var p = p; p.allowedIPs = p.allowedIPs.filter { !clash.contains($0.stringRepresentation) }; return p }
+        guard peers.contains(where: { !$0.allowedIPs.isEmpty }) else { Self.log("home link: every home route is on this network; not starting"); return false }
+        if !clash.isEmpty { Self.log("home link: leaving out \(clash.joined(separator: ", ")), which this network owns") }
+        pc[Self.fullKey] = full
+        pc[DragonLeap.wgQuickKey] = TunnelConfiguration(name: config.name, interface: config.interface, peers: peers).asWgQuickConfig()
+        proto.providerConfiguration = pc
+        return true
+    }
+    /// The home network's gateway (its hardware address, as PacketSize.network() reports it). Set with
+    /// dragonleap://home?gateway=...; without it any network that shares an address counts as home.
+    var homeGateway: String? {
+        get { defaults.string(forKey: "homeGateway") }
+        set { defaults.set(newValue, forKey: "homeGateway") }
+    }
+    /// Home-link routes this network owns, which the tunnel leaves out (see the tunnel's startTunnel).
+    func collidingHomeRoutes() -> [String] {
+        let local = Self.localIPv4().map { "\($0)/32" }
+        return Chain.colliding(routes: homeRoutes.map(\.stringRepresentation), local: local).sorted()
+    }
+    private var siteCollisions: [String] = []
+    /// The home link is up with a route set that no longer fits this network: stop it, and the next apply
+    /// starts it again with the right one.
+    func restartSiteIfRoutesChanged() {
+        guard choice == "none", let site, let m = manager(site), [.connected, .connecting].contains(m.connection.status),
+              collidingHomeRoutes() != siteCollisions else { return }
+        Self.log("home link: this network changed which home routes it owns; restarting the link")
+        m.connection.stopVPNTunnel()
     }
     private(set) var latencyMs: Int?
     /// Round trip from this Mac to each exit's front door (its endpoint), over the physical network
@@ -93,7 +147,7 @@ final class Engine {
                 self.online = path.status == .satisfied
                 self.networkMoved()
                 // Moving on or off the home network starts or stops the home link.
-                if self.choice == "none" { self.apply() } else { self.refresh(); self.checkCountry() }
+                if self.choice == "none" { self.restartSiteIfRoutesChanged(); self.apply() } else { self.refresh(); self.checkCountry() }
             }
         }
         pathMonitor.start(queue: .global())
@@ -265,7 +319,11 @@ final class Engine {
             return completion(EngineError.via("\(outer) is not set up"))
         }
         ensureDNS(m)
-        guard role(m) == "exit" else { return start(m, completion) }
+        guard role(m) == "exit" else {
+            siteCollisions = collidingHomeRoutes()
+            guard carrySite(m) else { refresh(); return completion(nil) }
+            return start(m, completion)
+        }
         // Work out the local country's routes off the main thread (a network call, or the cache).
         let wantLocal = localStaysLocal
         let rules = directRules

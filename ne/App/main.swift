@@ -482,6 +482,16 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
                     log("homelink from \(from) \(routes): \(error?.localizedDescription ?? "ok")")
                     self.engine.apply()
                 }
+            case "home":
+                // open -g 'dragonleap://home?gateway=aa:bb:cc:dd:ee:ff'   (or gateway=here while on the home network, or gateway=none)
+                guard let g = q["gateway"] else { return log("home: needs gateway=") }
+                switch g {
+                case "none": self.engine.homeGateway = nil
+                case "here": self.engine.homeGateway = PacketSize.network()
+                default: self.engine.homeGateway = g.lowercased()
+                }
+                log("ok home gateway \(self.engine.homeGateway ?? "unset")")
+                self.engine.apply()
             case "local":
                 // open -g 'dragonleap://local?on=0'   (or on=1): the "Local Traffic Stays Local" menu item
                 guard let on = q["on"], on == "0" || on == "1" else { return log("error needs on=0 or on=1") }
