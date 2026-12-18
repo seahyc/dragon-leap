@@ -24,8 +24,13 @@ def human(d):
         out.append(f"upload:  {'ok' if u['ok'] else 'FAIL'} {u['bytes'] // 1024} KB in {u['ms']} ms" + (f" ({u['kbps']} kbit/s)" if u.get("kbps") else f" {u.get('error', '')}"))
     pm = ex.get("pmtu") or {}
     out.append("pmtu:    " + ("ok, MTU %s" % pm.get("mtu") if pm.get("ok") else pm.get("verdict") or pm.get("skipped", "")))
+    home = d["status"].get("home") or {}
     for name, s in (d["status"].get("sites") or {}).items():
-        out.append(f"site:    {name} " + (f"up, handshake {s.get('handshake_age_s')}s ago" if s.get("up") else "down"))
+        out.append(f"site:    {name} " + (f"up, handshake {s.get('handshake_age_s')}s ago" if s.get("up")
+                                          else "down (not needed: on the home network)" if home.get("at_home") else "down"))
+    if home:
+        out.append(f"home:    stored gateway {home.get('gateway') or 'unset'}, this network {home.get('network') or 'unknown'}, "
+                   f"at home: {'yes' if home.get('at_home') else 'no'}")
     for c in d["conflicts"]:
         out.append(f"warning: {c}")
     return "\n".join(out)

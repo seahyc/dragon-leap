@@ -22,6 +22,23 @@ def test_verdict_layers():
     assert probes.verdict(dict(base, pmtu={"ok": False, "verdict": "big packets"}))[1] == "pmtu"
 
 
+def test_doctor_reports_home_detection():
+    d = {"verdict": "working", "failing_layer": None, "suggested_fix": None, "chosen_exit": "none", "active_exit": "none",
+         "network": {"gateway": "192.0.2.1", "interface": "en0", "metered": False}, "conflicts": [],
+         "exit_probe": {"dns": {"ok": True, "ms": 1}, "api": [], "pmtu": {"skipped": "no exit"}},
+         "status": {"sites": {"home-link": {"up": False}},
+                    "home": {"gateway": "aa:bb:cc:dd:ee:ff", "network": "aa:bb:cc:dd:ee:ff", "at_home": True}}}
+    text = cli.human(d)
+    assert "site:    home-link down (not needed: on the home network)" in text
+    assert "home:    stored gateway aa:bb:cc:dd:ee:ff, this network aa:bb:cc:dd:ee:ff, at home: yes" in text
+    d["status"]["home"] = {"gateway": None, "network": None, "at_home": False}
+    assert "stored gateway unset, this network unknown, at home: no" in cli.human(d)
+
+
+def test_status_passes_the_home_report_through():
+    assert core.combine({}, {"home-link": "Disconnected"}, {"home": {"at_home": True}})["home"] == {"at_home": True}
+
+
 def test_suggest_fix_prefers_conflicts():
     fix = probes.suggest_fix("dns", {}, "de-home", ["Tailscale is running. ..."])
     assert fix.startswith("Tailscale")

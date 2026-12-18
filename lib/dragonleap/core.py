@@ -74,7 +74,7 @@ def combine(app, sites=None, app_info=None):
     live = {n: st for n, st in app.items() if st in ("Connected", "Connecting", "Reasserting")}
     if not live:
         return {"engine": "none", "exit": "none", "active": "none", "health": "working", "detail": "",
-                "sites": site_state}
+                "sites": site_state, **({"home": app_info["home"]} if "home" in app_info else {})}
     name, st = next(iter(live.items()))
     return {"engine": "app", "exit": name, "active": name if st == "Connected" else "none",
             "health": "working" if st == "Connected" else "connecting",
@@ -84,7 +84,8 @@ def combine(app, sites=None, app_info=None):
             **{k: app_info[k] for k in ("selection", "roads", "road_quality", "layers") if k in app_info},
             "path_ms": (app_info.get("path_ms") or {}).get(name),
             **{k: app_info[k] for k in ("mtu", "mtu_manual", "mtu_checked_epoch", "mtu_next", "loss_pct", "upload_kbps", "upload_ok", "download_kbps", "loss_big_pct", "loss_by_size") if k in app_info},
-            "sites": site_state, "updated_epoch": app_info.get("updated_epoch", 0)}
+            "sites": site_state, "updated_epoch": app_info.get("updated_epoch", 0),
+            **({"home": app_info["home"]} if "home" in app_info else {})}
 
 
 def status():

@@ -491,6 +491,7 @@ final class Bar: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
                 default: self.engine.homeGateway = g.lowercased()
                 }
                 log("ok home gateway \(self.engine.homeGateway ?? "unset")")
+                Engine.log("home gateway stored: \(self.engine.homeGateway ?? "unset"); this network: \(PacketSize.network() ?? "unknown"); at home: \(self.engine.atHome)")
                 self.engine.apply()
             case "local":
                 // open -g 'dragonleap://local?on=0'   (or on=1): the "Local Traffic Stays Local" menu item
