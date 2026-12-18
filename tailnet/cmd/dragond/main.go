@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -63,9 +64,11 @@ func run(args []string) {
 	if err != nil {
 		fail(err)
 	}
-	foreign := dragond.DetectForeign("", cfg.StateDir+"/engine/ts.sock")
-	_, tunErr := os.Stat("/dev/net/tun")
-	mode, note, err := dragond.ResolveMode(cfg.Engine.Mode, foreign, os.Geteuid() == 0, tunErr == nil)
+	foreign := dragond.LiveForeign(cfg.StateDir + "/engine/ts.sock")
+	if runtime.GOOS == "darwin" && cfg.Engine.Mode == "tun" {
+		fail(fmt.Errorf("engine.mode=tun is not available on macOS yet: use auto or userspace"))
+	}
+	mode, note, err := dragond.ResolveMode(cfg.Engine.Mode, foreign, os.Geteuid() == 0, dragond.HaveTunDevice())
 	if err != nil {
 		fail(err)
 	}

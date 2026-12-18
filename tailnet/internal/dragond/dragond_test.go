@@ -305,3 +305,33 @@ func TestAgentSocketCannotChangeOrDecide(t *testing.T) {
 		}
 	}
 }
+
+func TestForeignFromPSOnMac(t *testing.T) {
+	ps := `    1 /sbin/launchd
+88234 /Library/SystemExtensions/F47F5832/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension
+  501 /Applications/Tailscale.app/Contents/MacOS/Tailscale
+  900 /usr/local/bin/tailscaled --state=/var/lib/tailscale/tailscaled.state
+  901 /Users/me/Library/Application Support/DragonLeap/tailnet/lib/dragond-engine --socket=/Users/me/Library/Application Support/DragonLeap/tailnet/state/engine/ts.sock --tun=userspace-networking
+  902 /bin/zsh -c echo tailscaled is mentioned here`
+	ev := ForeignFromPS(ps, "/Users/me/Library/Application Support/DragonLeap/tailnet/state/engine/ts.sock")
+	if len(ev) != 2 || ev[0] != "Tailscale network extension 88234" || ev[1] != "tailscaled process 900" {
+		t.Fatalf("evidence = %q", ev)
+	}
+	if ev := ForeignFromPS("    1 /sbin/launchd\n 7 /Applications/Safari.app/Contents/MacOS/Safari\n", ""); len(ev) != 0 {
+		t.Fatalf("false positive: %q", ev)
+	}
+}
+
+func TestForeignFromAddrs(t *testing.T) {
+	ev := ForeignFromAddrs(map[string][]string{
+		"en0":   {"192.168.1.5/24", "fe80::1/64"},
+		"utun4": {"100.99.1.2/32", "fd7a:115c:a1e0::1/128"},
+		"lo0":   {"127.0.0.1/8"},
+	})
+	if len(ev) != 1 || ev[0] != "network interface utun4 holds a Tailscale address" {
+		t.Fatalf("evidence = %q", ev)
+	}
+	if len(ForeignFromAddrs(map[string][]string{"en0": {"100.63.255.255/32", "100.128.0.1/32"}})) != 0 {
+		t.Fatal("addresses just outside 100.64.0.0/10 must not match")
+	}
+}

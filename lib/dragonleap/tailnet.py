@@ -18,7 +18,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_SOCKET = "/run/dragonleap/dragond.sock"
+# Linux runs dragond as a system service; macOS runs it as a per-user launch agent (deploy/dragond/macos).
+DEFAULT_SOCKET = (os.path.expanduser("~/Library/Application Support/DragonLeap/tailnet/run/dragond.sock")
+                  if sys.platform == "darwin" else "/run/dragonleap/dragond.sock")
 DEFAULT_TOKEN_FILE = "~/.config/dragonleap/plane.token"
 USER_CONFIG = "~/.config/dragonleap/dragonleap.toml"
 SYSTEM_CONFIG = "/etc/dragonleap/dragonleap.toml"

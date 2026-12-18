@@ -2,6 +2,7 @@
 # verifies these. Bump together with a compatibility run of tests/tailnet/run.sh.
 # Headscale 0.29.8 accepts Tailscale clients >= 1.80; 1.104.4+ carries the 2026-10
 # security fixes, so the engine pin is 1.106.6.
+# macOS has no release tarball: scripts/build-engine-darwin.sh builds this same tag from source.
 HEADSCALE_VERSION=0.29.8
 HEADSCALE_SHA256_linux_amd64=4f55dc066924bdc234a4b300c7330df4fbd89d42ba180176b6335d4a3c19759b
 TAILSCALE_VERSION=1.106.6
