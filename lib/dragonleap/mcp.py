@@ -1,7 +1,7 @@
 """Dragon Leap MCP server (stdio, JSON-RPC 2.0, no dependencies).
 
 Tools: status, doctor, on, road, roads, layer, layers, relay_add, warp (alias of layer), off, routes, route_rule, route_propose.
-Tailnet (dragond and dragonplane, see tailnet.py): tailnet_status, tailnet_doctor, tailnet_netmap, tailnet_ping, devices, acl_get,
+Tailnet (dragond and dragonplane, see tailnet.py): tailnet_status, tailnet_doctor, tailnet_netmap, tailnet_ping, tailnet_devices, acl_get,
 derp_map (read) and exit_propose, routes_propose, acl_propose (propose only). Approving, rejecting, revoking, applying and
 up/down are the user's, so they are not tools here.
 """
@@ -53,7 +53,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"source": {"type": "string", "enum": ["local", "plane"]}, "account": {"type": "string", "description": "plane source only"}}}},
     {"name": "tailnet_ping", "description": "Ping a peer (name or tailnet IP): returns whether the path is direct or through a relay, and the round trip. Sends a few packets.",
      "inputSchema": {"type": "object", "required": ["peer"], "properties": {"peer": {"type": "string"}}}},
-    {"name": "devices", "description": "Devices registered on the control plane: id, name, account, addresses, online, last seen, tags, routes. Instant.",
+    {"name": "tailnet_devices", "description": "Devices registered on the control plane: id, name, account, addresses, online, last seen, tags, routes. Instant.",
      "inputSchema": {"type": "object", "properties": {"account": {"type": "string"}}}},
     {"name": "acl_get", "description": "The tailnet access policy now in force (typed rules, default deny), who last changed it, and any proposals waiting for the user. Instant.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -105,7 +105,7 @@ def call(name, args):
     raise ValueError(f"unknown tool {name}")
 
 
-TAILNET_TOOLS = ("tailnet_status", "tailnet_doctor", "tailnet_netmap", "tailnet_ping", "devices", "acl_get", "derp_map",
+TAILNET_TOOLS = ("tailnet_status", "tailnet_doctor", "tailnet_netmap", "tailnet_ping", "tailnet_devices", "acl_get", "derp_map",
                  "exit_propose", "routes_propose", "acl_propose")
 
 
@@ -119,7 +119,7 @@ def call_tailnet(tn, cfg, name, args):
             return tn.op_netmap(cfg, args.get("source", "local"), args.get("account"))
         if name == "tailnet_ping":
             return tn.op_ping(cfg, args["peer"])
-        if name == "devices":
+        if name == "tailnet_devices":
             return tn.op_devices(cfg, args.get("account"))
         if name == "acl_get":
             return dict(tn.op_acl_get(cfg), proposals=tn.op_acl_proposals(cfg).get("proposals", []))

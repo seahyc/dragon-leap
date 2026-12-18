@@ -563,7 +563,7 @@ def test_errors_name_the_layer_and_the_fix():
 
 def test_mcp_lists_reads_and_proposals_but_never_decisions():
     names = [t["name"] for t in mcp.TOOLS]
-    for n in ("tailnet_status", "tailnet_doctor", "tailnet_netmap", "tailnet_ping", "devices", "acl_get", "derp_map", "exit_propose", "routes_propose", "acl_propose"):
+    for n in ("tailnet_status", "tailnet_doctor", "tailnet_netmap", "tailnet_ping", "tailnet_devices", "acl_get", "derp_map", "exit_propose", "routes_propose", "acl_propose"):
         assert n in names, n
     for n in names:
         for bad in ("approve", "reject", "revoke", "apply", "answer"):
@@ -591,7 +591,7 @@ def test_mcp_tools_drive_the_fakes():
             assert not err and r["failing_layer"] == "control"
             assert not call("tailnet_doctor")[0] and not call("tailnet_ping", peer="server")[0]
             assert call("tailnet_netmap")[1]["peers"] and call("tailnet_netmap", source="plane")[1]["base_domain"] == "tail.example.com"
-            assert call("devices", account="alice")[1]["devices"][0]["id"] == "7"
+            assert call("tailnet_devices", account="alice")[1]["devices"][0]["id"] == "7"
             acl = call("acl_get")[1]
             assert acl["policy"]["rules"] and acl["proposals"][0]["id"] == "9"
             assert call("derp_map")[1]["Regions"]
@@ -616,7 +616,7 @@ def test_scripts_and_usage():
     for verb in ("netmap", "ping", "up --server", "device revoke", "acl apply", "exit propose", "routes propose", "approve|reject", "dragonctl mcp"):
         assert verb in out, verb
     src = (ROOT / "bin/dragonctl").read_text()
-    case = [l for l in src.splitlines() if l.startswith("  status|")][0]
+    case = [l for l in src.splitlines() if l.startswith("  ") and "|status|" in l][0]
     for verb in tailnet.VERBS:
         assert verb in case.split(")")[0].split("|"), verb
     assert "derp-map" in case and "doctor)" in src
