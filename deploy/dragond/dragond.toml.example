@@ -1,0 +1,24 @@
+# dragond configuration. Copy to /etc/dragonleap/dragond.toml. Unknown keys are refused.
+state_dir = "/var/lib/dragonleap/dragond"
+
+[engine]
+binary = "/usr/local/lib/dragonleap/dragond-engine"      # pinned tailscaled
+cli    = "/usr/local/lib/dragonleap/dragond-engine-cli"  # pinned tailscale CLI, same release
+# sha256 = ""                                             # optional pin for the engine binary
+# auto: userspace if another Tailscale owns this host's interface and routes, else tun.
+mode = "auto"           # auto | tun | userspace
+tun_name = "dragon0"
+udp_port = 41642        # not Tailscale's 41641, so both can run on one host
+socks5 = "127.0.0.1:1056"   # userspace mode: local SOCKS5 proxy into the tailnet
+
+[api]
+socket = "/run/dragonleap/dragond.sock"
+group = ""              # a group allowed to use dragonctl; empty = root only
+# A second socket that can read and propose but never change the device or decide a proposal.
+# Give an agent this one (DRAGOND_SOCKET=...) and keep the main socket for yourself.
+# agent_socket = "/run/dragonleap/dragond-agent.sock"
+
+[probes]
+interval = "20s"
+timeout = "5s"
+max_ping_peers = 8

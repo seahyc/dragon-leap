@@ -1,0 +1,20 @@
+# dragond configuration for macOS. install.sh renders this to
+# ~/Library/Application Support/DragonLeap/tailnet/dragond.toml with @SUPPORT@ filled in. Unknown keys are refused.
+state_dir = "@SUPPORT@/state"
+
+[engine]
+binary = "@SUPPORT@/lib/dragond-engine"      # pinned tailscaled, built from the pinned tag
+cli    = "@SUPPORT@/lib/dragond-engine-cli"  # pinned tailscale CLI, same release
+# macOS runs in userspace mode: no TUN device, no routes, no DNS changes, so it sits beside the
+# Tailscale app. You reach the tailnet through the local SOCKS5 proxy below.
+mode = "userspace"
+udp_port = 41642        # not Tailscale's 41641
+socks5 = "127.0.0.1:1056"
+
+[api]
+socket = "@SUPPORT@/run/dragond.sock"
+
+[probes]
+interval = "20s"
+timeout = "5s"
+max_ping_peers = 8

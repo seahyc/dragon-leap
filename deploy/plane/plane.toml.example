@@ -1,0 +1,50 @@
+# dragonplane configuration. Copy to /etc/dragonleap/plane.toml (mode 0600).
+# No secrets live here: API tokens are created with `dragonplane token create` and stored
+# hashed in state_dir. Unknown keys are refused.
+state_dir = "/var/lib/dragonleap/plane"
+
+[server]
+# The URL clients use as their login server. Must be https in production.
+public_url = "https://plane.example.com"
+# The public listener: product API (/v1, /mcp) and the proxied control protocol + DERP.
+listen = "0.0.0.0:443"
+# Either terminate TLS here...
+tls_cert_file = "/etc/dragonleap/tls/plane.crt"
+tls_key_file  = "/etc/dragonleap/tls/plane.key"
+# ...or leave both empty, listen on loopback and put a TLS proxy in front.
+
+[headscale]
+# Pinned engine: scripts/fetch-engine.sh installs it and prints its sha256 (see engine.lock).
+binary = "/usr/local/lib/dragonleap/headscale"
+sha256 = "4f55dc066924bdc234a4b300c7330df4fbd89d42ba180176b6335d4a3c19759b"
+listen = "127.0.0.1:8080"       # loopback only
+grpc_listen = "127.0.0.1:50443" # loopback only
+
+[network]
+base_domain = "tailnet.example.com"   # MagicDNS suffix: laptop.tailnet.example.com
+ipv4_prefix = "100.64.0.0/10"         # must stay inside the carrier-grade NAT range
+magic_dns = true
+nameservers = []                       # global resolvers pushed to clients; empty keeps local DNS
+
+[derp]
+# The embedded relay is region 900. Add more regions (a cloud VM running `derper`) below.
+region_id = 900
+region_code = "home"
+region_name = "Home relay"
+stun_listen = "0.0.0.0:3478"
+public_ipv4 = ""                       # set if clients should not rely on DNS for the relay
+
+# [[derp.extra_region]]
+# id = 901
+# code = "cloud"
+# name = "Cloud relay"
+# hostname = "derp.example.com"
+# derp_port = 443
+# stun_port = 3478
+
+[pairing]
+default_ttl = "10m"
+max_ttl = "1h"
+
+[acl]
+same_account_allow = true   # each account may reach its own devices; everything else is denied

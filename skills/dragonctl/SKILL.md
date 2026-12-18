@@ -1,6 +1,6 @@
 ---
 name: dragonctl
-description: Check or change how this Mac reaches the internet with `dragonctl` (the DragonLeap / DragonLeap app's command line) - which exit it uses, whether it works, and which destinations skip the exit. Use when a task depends on which network or IP address the Mac uses, when an API seems unreachable, or to judge and propose faster routes from the app's measurements.
+description: Check or change how this Mac reaches the internet with `dragonctl` (the DragonLeap / DragonLeap app's command line) - which exit it uses, whether it works, and which destinations skip the exit - and read or propose changes to the DragonLeap tailnet (devices, access policy, relays, which layer is failing). Use when a task depends on which network or IP address the Mac uses, when an API seems unreachable, when a tailnet peer cannot be reached, or to judge and propose faster routes from the app's measurements.
 ---
 
 # dragonctl
@@ -44,4 +44,45 @@ How to judge, from `dragonctl routes --json`:
 - A domain rule covers that exact name and `www.`, never other subdomains: `example.com` does not cover `api.example.com`. Add the hostname the app really connects to; a name with no address is refused.
 - `dragonctl sample` measures now instead of in the next five minutes.
 
-MCP: `dragonctl mcp` serves `status`, `doctor`, `on`, `off`, `routes`, `route_rule`, `route_propose`.
+## Tailnet
+
+`dragond` runs the device's tailnet node; `dragonplane` is the control plane (accounts, devices, access policy). `dragonctl` talks to dragond over its unix socket and to the plane over HTTPS with a bearer token read from a `0600` file. Config: `~/.config/dragonleap/dragonleap.toml` (then `/etc/dragonleap/dragonleap.toml`) with `[plane] url`, `token_file` and `[dragond] socket`; flags `--plane-url --token-file --socket` and the env vars `DRAGONLEAP_PLANE_URL`, `DRAGONLEAP_PLANE_TOKEN_FILE`, `DRAGOND_SOCKET` win over it. Keys and tokens never go on the command line: use `--key-file` / `--key-stdin`, and never paste one into a chat.
+
+### Read (always fine)
+
+| Command | Gives |
+|---|---|
+| `dragonctl status [--json]` | on a Mac, the Classic status plus a `tailnet` key; on Linux the tailnet status itself. Instant |
+| `dragonctl doctor [--json]` | runs every tailnet probe now (10-20 s): a verdict and a fix |
+| `dragonctl netmap [--plane] [--json]` | peers this device sees; `--plane` is every device with who can reach it |
+| `dragonctl ping <peer>` | direct or through a relay, and the round trip |
+| `dragonctl device list [--account A]` / `device show <id>` | devices on the plane |
+| `dragonctl acl show` / `acl validate FILE` / `acl proposals` | the policy in force, a dry run, open proposals |
+| `dragonctl derp-map` / `audit [--limit N]` / `proposals` | relay regions, who changed what, exit and route proposals waiting |
+
+Add `--json` to any of them. Reading the result of `dragonctl status --json`:
+- `failing_layer` is the first layer that is down, in the order `engine`, `auth`, `control`, `derp`, `dns`, `path`; `null` means none. Fix that layer first: `engine` the daemon is not running, `auth` the device needs a pairing key, `control` the plane is unreachable, `derp` no relay answers, `dns` MagicDNS fails, `path` peers are reached only through relays. `suggested_fix` says what to do.
+- `health` is `working`, `trouble` (a layer fails but the engine runs), `down` (engine not running), `off` (after `down`) or `unknown`.
+- `path.summary` is `direct`, `derp` (relayed), `mixed`, `none` or `no_peers`; `peers[].path` is per peer. Relayed paths work but are slower: say so instead of calling it broken.
+- `coexistence.foreign_tailscale: true` means another Tailscale is running on the host; do not touch it.
+- If there is no tailnet status at all, the error names the layer that failed (`dragond`, `plane`, `config`).
+
+### Change (only when the user asked)
+
+| Command | Does |
+|---|---|
+| `dragonctl up --server URL (--key-file F \| --key-stdin)` / `down` / `logout` | join, stop the data plane, forget this device |
+| `dragonctl exit set <peer>\|none` | use a peer as the exit node. Interrupts connections: say so first |
+| `dragonctl pair [--account A] [--ttl 10m] [--tag t] --key-out FILE` | a single-use pairing key for a new device, written to a `0600` file (never printed to a pipe) |
+| `dragonctl device revoke <id> --reason ".."` | remove a device from every netmap |
+| `dragonctl acl apply FILE --reason ".."` | apply a policy now (default deny, so a wrong policy cuts people off) |
+| `dragonctl account create <name>` | a new account |
+
+### Propose (any time, with evidence)
+
+Agents propose; the user decides. Nothing changes until they approve.
+
+- `dragonctl exit propose <peer> --why "..."`, `dragonctl routes propose <cidr> --why "..."`, `dragonctl acl propose FILE --why "..."` (`--by <you>` names the proposer). Put numbers in `--why`.
+- `dragonctl proposals` and `dragonctl acl proposals` list them. `dragonctl approve <id>` / `reject <id>` (ACL proposals: `--acl --reason ".."`) are the user's verbs: never run them yourself, and they are not in MCP.
+
+MCP: `dragonctl mcp` serves `status`, `doctor`, `on`, `off`, `routes`, `route_rule`, `route_propose` and, for the tailnet, `tailnet_status`, `tailnet_doctor`, `tailnet_netmap`, `tailnet_ping`, `tailnet_devices`, `acl_get`, `derp_map` (read) and `exit_propose`, `routes_propose`, `acl_propose` (propose). There is no approve, revoke, apply, up or down tool.
