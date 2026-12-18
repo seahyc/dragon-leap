@@ -65,6 +65,11 @@ final class Engine {
         guard let gateway = homeGateway else { return true }
         return Self.normMAC(PacketSize.network()) == Self.normMAC(gateway)
     }
+    /// What home detection is using, for `dragonctl status` and doctor: the stored home gateway, the gateway of this
+    /// network, and the verdict. `dragonleap://home?gateway=here` also logs it.
+    func homeReport() -> [String: Any] {
+        ["gateway": homeGateway ?? NSNull(), "network": PacketSize.network() ?? NSNull(), "at_home": atHome]
+    }
     /// arp prints hardware addresses without leading zeros (0:a:b:...); the router console pads them.
     static func normMAC(_ s: String?) -> String? {
         guard let s else { return nil }
@@ -913,6 +918,7 @@ final class Engine {
                 if let by = q.lossBySize { out["loss_by_size"] = by }
             }
         }
+        if site != nil { out["home"] = homeReport() }
         if let site { out["site"] = site }
         if let outer = via(exit) { out["via"] = outer }
         out["vias"] = vias
