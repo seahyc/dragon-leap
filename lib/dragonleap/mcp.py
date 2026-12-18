@@ -1,6 +1,9 @@
 """Dragon Leap MCP server (stdio, JSON-RPC 2.0, no dependencies).
 
 Tools: status, doctor, on, road, roads, layer, layers, relay_add, warp (alias of layer), off, routes, route_rule, route_propose.
+Tailnet (dragond and dragonplane, see tailnet.py): tailnet_status, tailnet_doctor, tailnet_netmap, tailnet_ping, devices, acl_get,
+derp_map (read) and exit_propose, routes_propose, acl_propose (propose only). Approving, rejecting, revoking, applying and
+up/down are the user's, so they are not tools here.
 """
 
 import json
@@ -42,6 +45,26 @@ TOOLS = [
     {"name": "route_propose", "description": "Suggest a rule; the user approves or dismisses it in the app's panel. Give the evidence in why (e.g. 'direct 18 ms, exit 420 ms over 2 days').",
      "inputSchema": {"type": "object", "required": ["rule", "why"], "properties": {
          "rule": {"type": "string"}, "why": {"type": "string"}, "by": {"type": "string"}, "here": {"type": "boolean", "description": "only on the current network"}}}},
+    {"name": "tailnet_status", "description": "This device's tailnet (dragond): state, health in one word, the failing layer (engine, auth, control, derp, dns, path) with a suggested fix, and whether peers are reached directly or through a relay. Instant; read failing_layer and path first.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "tailnet_doctor", "description": "Slow, thorough tailnet check (10-20 s): runs every probe now and ends with a verdict and a fix. Use before blaming the tailnet.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "tailnet_netmap", "description": "Peers this device can see (name, addresses, online, direct or relay path). With source plane: every device in the tailnet from the control plane, with who can reach it. Instant.",
+     "inputSchema": {"type": "object", "properties": {"source": {"type": "string", "enum": ["local", "plane"]}, "account": {"type": "string", "description": "plane source only"}}}},
+    {"name": "tailnet_ping", "description": "Ping a peer (name or tailnet IP): returns whether the path is direct or through a relay, and the round trip. Sends a few packets.",
+     "inputSchema": {"type": "object", "required": ["peer"], "properties": {"peer": {"type": "string"}}}},
+    {"name": "devices", "description": "Devices registered on the control plane: id, name, account, addresses, online, last seen, tags, routes. Instant.",
+     "inputSchema": {"type": "object", "properties": {"account": {"type": "string"}}}},
+    {"name": "acl_get", "description": "The tailnet access policy now in force (typed rules, default deny), who last changed it, and any proposals waiting for the user. Instant.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "derp_map", "description": "The relay (DERP) regions this tailnet uses. Instant.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "exit_propose", "description": "Suggest using a peer as this device's exit node (name, IP, or none); the user approves or rejects it with `dragonctl approve`. Nothing changes until then. Give the evidence in why.",
+     "inputSchema": {"type": "object", "required": ["peer", "why"], "properties": {"peer": {"type": "string"}, "why": {"type": "string"}, "by": {"type": "string"}}}},
+    {"name": "routes_propose", "description": "Suggest this device advertise a subnet (CIDR, e.g. 192.0.2.0/24) to the tailnet; the user approves or rejects it. Nothing changes until then.",
+     "inputSchema": {"type": "object", "required": ["cidr", "why"], "properties": {"cidr": {"type": "string"}, "why": {"type": "string"}, "by": {"type": "string"}}}},
+    {"name": "acl_propose", "description": "Suggest a new access policy (the typed policy object from acl_get: groups, tag_owners, rules; default deny). Stored, not applied: the user approves it. Give the reason in why.",
+     "inputSchema": {"type": "object", "required": ["policy", "why"], "properties": {"policy": {"type": "object"}, "why": {"type": "string"}, "by": {"type": "string"}}}},
 ]
 
 
@@ -76,7 +99,39 @@ def call(name, args):
         return routes.add(args["rule"], by, args.get("why")) if args["op"] == "add" else routes.remove(args["rule"])
     if name == "route_propose":
         return routes.propose(args["rule"], args["why"], args.get("by", "agent"), bool(args.get("here")))
+    if name in TAILNET_TOOLS:
+        from . import tailnet
+        return call_tailnet(tailnet, tailnet.load_config(), name, args)
     raise ValueError(f"unknown tool {name}")
+
+
+TAILNET_TOOLS = ("tailnet_status", "tailnet_doctor", "tailnet_netmap", "tailnet_ping", "devices", "acl_get", "derp_map",
+                 "exit_propose", "routes_propose", "acl_propose")
+
+
+def call_tailnet(tn, cfg, name, args):
+    try:
+        if name == "tailnet_status":
+            return tn.op_status(cfg)
+        if name == "tailnet_doctor":
+            return tn.op_doctor(cfg)
+        if name == "tailnet_netmap":
+            return tn.op_netmap(cfg, args.get("source", "local"), args.get("account"))
+        if name == "tailnet_ping":
+            return tn.op_ping(cfg, args["peer"])
+        if name == "devices":
+            return tn.op_devices(cfg, args.get("account"))
+        if name == "acl_get":
+            return dict(tn.op_acl_get(cfg), proposals=tn.op_acl_proposals(cfg).get("proposals", []))
+        if name == "derp_map":
+            return tn.op_derp_map(cfg)
+        if name == "exit_propose":
+            return tn.op_propose(cfg, "exit", args["peer"], args["why"], args.get("by", "agent"))
+        if name == "routes_propose":
+            return tn.op_propose(cfg, "routes", args["cidr"], args["why"], args.get("by", "agent"))
+        return tn.op_acl_propose(cfg, args["policy"], args["why"], args.get("by", "agent"))
+    except tn.TailnetError as e:
+        raise ValueError(f"{e} (layer: {e.layer})" + (f"; fix: {e.fix}" if e.fix else ""))
 
 
 def handle(req):
@@ -85,7 +140,7 @@ def handle(req):
         return {"protocolVersion": req.get("params", {}).get("protocolVersion", PROTOCOL),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "dragon-leap", "version": "0.2.0"},
-                "instructions": "Network status and control for this Mac. Read status first; run doctor before blaming the network; only switch exits when asked."}
+                "instructions": "Network status and control for this Mac. Read status first; run doctor before blaming the network; only switch exits when asked. For the tailnet read tailnet_status (failing_layer, path) first; change it only by proposing (exit_propose, routes_propose, acl_propose): the user approves."}
     if m == "tools/list":
         return {"tools": TOOLS}
     if m == "tools/call":

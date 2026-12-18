@@ -59,7 +59,7 @@ def test_mcp_tools():
                        env=env, capture_output=True, text=True, timeout=30)
     resp = [json.loads(l) for l in r.stdout.splitlines()]
     assert [x["id"] for x in resp] == [1, 2, 3]
-    assert {t["name"] for t in resp[1]["result"]["tools"]} == {"status", "doctor", "on", "road", "roads", "layer", "layers", "relay_add", "warp", "off", "routes", "route_rule", "route_propose"}
+    assert {t["name"] for t in resp[1]["result"]["tools"]} >= {"status", "doctor", "on", "road", "roads", "layer", "layers", "relay_add", "warp", "off", "routes", "route_rule", "route_propose"}   # tailnet tools: test_tailnet.py
     assert "health" in resp[2]["result"]["content"][0]["text"]
 
 
