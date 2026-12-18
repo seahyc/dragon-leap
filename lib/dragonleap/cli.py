@@ -188,6 +188,17 @@ def resolve_exit(x, names):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--device" in argv:   # the same verbs against another device, through the control plane
+        i = argv.index("--device")
+        if i + 1 >= len(argv):
+            print("usage: dragonctl --device NAME status|up|down|mode split|full|on-demand ...", file=sys.stderr)
+            sys.exit(2)
+        from . import device
+        return device.main(argv[i + 1], argv[:i] + argv[i + 2:])
+    if argv[:1] == ["devices"]:
+        from . import device
+        return device.devices("--json" in argv)
     ap = argparse.ArgumentParser(prog="dragonctl")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.add_argument("--deep", action="store_true")
