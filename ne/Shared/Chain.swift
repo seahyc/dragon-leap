@@ -23,6 +23,22 @@ enum Chain {
         return net & mask == host & mask
     }
 
+    /// Do two IPv4 networks share any address? (One contains the other, or they are the same.)
+    static func overlaps(_ a: String, _ b: String) -> Bool {
+        let x = a.split(separator: "/"), y = b.split(separator: "/")
+        guard x.count == 2, y.count == 2, let bx = Int(x[1]), let by = Int(y[1]), (0...32).contains(bx), (0...32).contains(by),
+              let ax = address(String(x[0])), let ay = address(String(y[0])) else { return false }
+        let bits = min(bx, by)
+        let mask: UInt32 = bits == 0 ? 0 : ~UInt32(0) << (32 - bits)
+        return ax & mask == ay & mask
+    }
+
+    /// The home link's routes that this network already owns (an office whose LAN uses the same
+    /// numbers as home). Sending them into the tunnel would cut the Mac off from that LAN.
+    static func colliding(routes: [String], local: [String]) -> [String] {
+        routes.filter { r in local.contains { overlaps(r, $0) } }
+    }
+
     /// The direct (skip-the-exit) prefixes, without any that would take a protected address with them:
     /// the inner tunnel's resolvers must never leave the Mac outside the tunnel.
     static func direct(_ prefixes: [String], protecting ips: [String]) -> [String] {

@@ -16,6 +16,9 @@ import Foundation
               "a resolver on the local network is not used")
         check(Chain.dns(["192.168.2.1"], localPrefixes: ["192.168.1.0/24"], fallback: ["1.1.1.1"]) == ["192.168.2.1"],
               "the home resolver is used")
+        check(Chain.overlaps("192.168.1.0/24", "192.168.1.78/24") && !Chain.overlaps("192.168.2.0/24", "192.168.1.78/24"), "overlaps")
+        check(Chain.colliding(routes: ["192.168.1.0/24", "192.168.2.0/24"], local: ["192.168.1.78/24"]) == ["192.168.1.0/24"],
+              "only the route the local network owns collides")
         let exits = ["de-home", "de-office", "warp"]
         check(Chain.refusal(exit: "de-home", through: "de-office", exits: exits, vias: [:]) == nil, "home via office")
         check(Chain.refusal(exit: "warp", through: "de-office", exits: exits, vias: ["de-home": "de-office"]) == nil, "two exits may share an outer")
