@@ -18,8 +18,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-CONFIG = Path.home() / ".config/dragonleap/controlplane.json"
-TOKEN_FILE = Path.home() / ".config/dragonleap/controlplane.token"
+HOME = Path(os.path.expanduser("~"))   # Path.home() raises for a service account with no home directory
+CONFIG = HOME / ".config/dragonleap/controlplane.json"
+TOKEN_FILE = HOME / ".config/dragonleap/controlplane.token"
 KEYCHAIN_SERVICE = "dragonleap-controlplane"
 
 

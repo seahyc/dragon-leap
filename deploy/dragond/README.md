@@ -45,3 +45,15 @@ The socket is `0600` root-only unless `api.group` names a group. Pairing keys ar
 file or stdin and never appear on a command line.
 
 Files here: `dragond.toml.example`, `dragond.service`, `install.sh`.
+
+
+## Reaching a tailnet service from a tool that cannot use SOCKS5
+
+In userspace mode (always on macOS, and on Linux beside another Tailscale) apps get no network interface, only dragond's
+Socket Secure version 5 (SOCKS5) proxy. For a tool with a plain base URL, run a fixed forward:
+
+    dragonctl forward 127.0.0.1:18124 home-pi.dragon.internal:8123
+
+`dragond-forward.service.example` runs it as a hardened service. The listener must be loopback (`--allow-nonloopback` is
+the explicit opt-out), and the target is fixed: it is not an open proxy. Check the path with
+`curl -i http://127.0.0.1:18124/`.

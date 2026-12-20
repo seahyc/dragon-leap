@@ -28,7 +28,7 @@ ACCOUNT_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 
 # Verbs this module owns (status and doctor stay in cli.py and call cmd_status / cmd_doctor).
 VERBS = ("netmap", "ping", "up", "down", "logout", "exit", "pair", "device", "acl", "account", "derp-map",
-         "audit", "proposals", "approve", "reject", "routes")
+         "audit", "proposals", "approve", "reject", "routes", "forward")
 
 
 class TailnetError(Exception):
@@ -770,6 +770,12 @@ def add_parsers(sub, common):
     p = verb(acl, "propose", "propose a policy file; nothing changes until the user approves"); p.add_argument("file"); why(p)
     verb(acl, "proposals", "policy proposals")
     verb(sub, "derp-map", "the effective relay map")
+    p = sub.add_parser("forward", help="forward a local port to one tailnet host:port through dragond's SOCKS5 proxy (runs until stopped)",
+                       description="Listen on a loopback port and forward every connection to ONE tailnet host and port, for tools that cannot use a SOCKS5 proxy. Runs in the foreground; run it as a service.")
+    p.add_argument("listen", metavar="LISTEN", help="local host:port, e.g. 127.0.0.1:18124")
+    p.add_argument("target", metavar="TARGET", help="tailnet host:port, e.g. home-pi.dragon.internal:8123")
+    p.add_argument("--socks", default="127.0.0.1:1056", help="dragond's SOCKS5 proxy (default 127.0.0.1:1056)")
+    p.add_argument("--allow-nonloopback", action="store_true", help="listen on a non-loopback address (exposes the target to that network)")
     verb(sub, "audit", "recent changes on the plane").add_argument("--limit", type=int, default=100)
     ac = nested("account", "accounts on the plane")
     verb(ac, "create", "(only when asked) create an account").add_argument("name")
@@ -818,9 +824,20 @@ def _fail(e):
 def run(a):
     """Dispatch a parsed tailnet verb. Returns the exit code."""
     try:
+        if a.cmd == "forward":   # needs no config, and a service account may have no home directory to read it from
+            return run_forward(a)
         return _run(a, config_for(a))
     except TailnetError as e:
         return _fail(e)
+
+
+def run_forward(a):
+    from . import forward
+    try:
+        forward.run(a.listen, a.target, a.socks, a.allow_nonloopback, lambda m: print(m, flush=True))
+    except forward.ForwardError as e:
+        raise TailnetError("input", str(e))
+    return 0
 
 
 def _run(a, cfg):

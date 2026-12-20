@@ -613,13 +613,100 @@ def test_scripts_and_usage():
     import subprocess
     assert subprocess.run(["bash", "-n", str(ROOT / "bin/dragonctl")]).returncode == 0
     out = subprocess.run(["bash", str(ROOT / "bin/dragonctl")], capture_output=True, text=True).stdout
-    for verb in ("netmap", "ping", "up --server", "device revoke", "acl apply", "exit propose", "routes propose", "approve|reject", "dragonctl mcp"):
+    for verb in ("netmap", "ping", "up --server", "device revoke", "acl apply", "exit propose", "routes propose", "approve|reject", "dragonctl forward", "dragonctl mcp"):
         assert verb in out, verb
     src = (ROOT / "bin/dragonctl").read_text()
     case = [l for l in src.splitlines() if l.startswith("  ") and "|status|" in l][0]
     for verb in tailnet.VERBS:
         assert verb in case.split(")")[0].split("|"), verb
     assert "derp-map" in case and "doctor)" in src
+
+
+def _fake_socks(reply=0):
+    """A one-shot SOCKS5 proxy that records the requested target, then echoes the tunnel."""
+    import asyncio
+    seen = {}
+
+    async def handle(r, w):
+        assert await r.readexactly(3) == b"\x05\x01\x00"
+        w.write(b"\x05\x00")
+        head = await r.readexactly(5)
+        host = (await r.readexactly(head[4])).decode()
+        port = int.from_bytes(await r.readexactly(2), "big")
+        seen["target"] = (head[3], host, port)
+        w.write(b"\x05" + bytes([reply]) + b"\x00\x01\x00\x00\x00\x00\x00\x00")
+        if reply:
+            w.close(); return
+        while True:
+            d = await r.read(4096)
+            if not d:
+                break
+            w.write(d.upper()); await w.drain()
+        w.close()
+    return handle, seen
+
+
+def test_forward_tunnels_to_a_fixed_target():
+    import asyncio
+    from dragonleap import forward
+
+    async def go():
+        handle, seen = _fake_socks()
+        proxy = await asyncio.start_server(handle, "127.0.0.1", 0)
+        pport = proxy.sockets[0].getsockname()[1]
+        f = forward.Forwarder("127.0.0.1:0", "home-pi.dragon.internal:8123", "127.0.0.1:%d" % pport)
+        port = await f.start()
+        r, w = await asyncio.open_connection("127.0.0.1", port)
+        w.write(b"hello"); await w.drain()
+        assert await asyncio.wait_for(r.readexactly(5), 5) == b"HELLO"
+        w.close()
+        assert seen["target"] == (3, "home-pi.dragon.internal", 8123)   # sent as a name, resolved by the engine
+        f.server.close(); proxy.close()
+    asyncio.run(go())
+
+
+def test_forward_refused_target_closes_the_client_and_keeps_serving():
+    import asyncio
+    from dragonleap import forward
+
+    async def go():
+        handle, _ = _fake_socks(reply=5)
+        proxy = await asyncio.start_server(handle, "127.0.0.1", 0)
+        logs = []
+        f = forward.Forwarder("127.0.0.1:0", "peer:80", "127.0.0.1:%d" % proxy.sockets[0].getsockname()[1], log=logs.append)
+        port = await f.start()
+        for _ in range(2):   # a refusal must not kill the listener
+            r, w = await asyncio.open_connection("127.0.0.1", port)
+            assert await asyncio.wait_for(r.read(), 5) == b""
+            w.close()
+        assert logs and "connection refused" in logs[0]
+        f.server.close(); proxy.close()
+    asyncio.run(go())
+
+
+def test_forward_runs_without_any_config_or_home_directory():
+    import subprocess
+    env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(ROOT / "lib")}   # no HOME: a service account may have none
+    r = subprocess.run([sys.executable, "-m", "dragonleap.cli", "forward", "0.0.0.0:1", "peer:80"], env=env, capture_output=True, text=True, timeout=20)
+    assert r.returncode == 1 and "refusing to listen" in r.stderr and "Traceback" not in r.stderr, r.stderr
+
+
+def test_forward_refuses_non_loopback_and_bad_addresses():
+    from dragonleap import forward
+    for listen in ("0.0.0.0:8123", "192.168.1.5:8123", "[::]:8123"):
+        try:
+            forward.Forwarder(listen, "peer:80")
+            assert False, listen
+        except forward.ForwardError as e:
+            assert "refusing" in str(e)
+    forward.Forwarder("0.0.0.0:8123", "peer:80", allow_nonloopback=True)
+    forward.Forwarder("[::1]:8123", "peer:80")
+    for bad in ("nope", "host:", "host:0", "host:99999", ":80"):
+        try:
+            forward.Forwarder("127.0.0.1:1", bad)
+            assert False, bad
+        except forward.ForwardError:
+            pass
 
 
 if __name__ == "__main__":
