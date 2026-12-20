@@ -39,7 +39,12 @@ fi
 
 install -o root -g wheel -m644 com.dragonleap.dragond.daemon.plist.example "/Library/LaunchDaemons/$label.plist"
 launchctl bootout "system/$label" 2>/dev/null || true
-launchctl bootstrap system "/Library/LaunchDaemons/$label.plist"
+# bootstrap right after bootout fails with "Input/output error" until launchd has finished unloading it
+n=0; while launchctl print "system/$label" >/dev/null 2>&1 && [ $n -lt 20 ]; do sleep 1; n=$((n+1)); done
+launchctl enable "system/$label" 2>/dev/null || true
+n=0; until launchctl bootstrap system "/Library/LaunchDaemons/$label.plist" 2>/dev/null; do
+    n=$((n+1)); [ $n -ge 10 ] && { echo "launchctl bootstrap failed after 10 tries" >&2; exit 1; }; sleep 2
+done
 launchctl kickstart -k "system/$label" >/dev/null 2>&1 || true
 echo "Installed and started (log: /var/log/dragonleap-dragond.log). Socket: /var/run/dragonleap/dragond.sock (group admin)."
 echo "Check:  dragonctl status     (mode is tun when no Tailscale is running)"
