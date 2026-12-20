@@ -782,6 +782,7 @@ def add_parsers(sub, common):
     p.add_argument("target", metavar="TARGET", help="tailnet host:port, e.g. home-pi.dragon.internal:8123")
     p.add_argument("--socks", default="127.0.0.1:1056", help="dragond's SOCKS5 proxy (default 127.0.0.1:1056)")
     p.add_argument("--allow-nonloopback", action="store_true", help="listen on a non-loopback address (exposes the target to that network)")
+    p.add_argument("--direct", action="store_true", help="dial TARGET directly instead of through SOCKS5: relay this device's tailnet address to a loopback service (TUN mode delivers tailnet traffic to the tailnet address, not to 127.0.0.1)")
     verb(sub, "audit", "recent changes on the plane").add_argument("--limit", type=int, default=100)
     ac = nested("account", "accounts on the plane")
     verb(ac, "create", "(only when asked) create an account").add_argument("name")
@@ -840,7 +841,7 @@ def run(a):
 def run_forward(a):
     from . import forward
     try:
-        forward.run(a.listen, a.target, a.socks, a.allow_nonloopback, lambda m: print(m, flush=True))
+        forward.run(a.listen, a.target, a.socks, a.allow_nonloopback, lambda m: print(m, flush=True), a.direct)
     except forward.ForwardError as e:
         raise TailnetError("input", str(e))
     return 0

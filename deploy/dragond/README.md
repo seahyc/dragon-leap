@@ -72,3 +72,11 @@ Socket Secure version 5 (SOCKS5) proxy. For a tool with a plain base URL, run a 
 `dragond-forward.service.example` runs it as a hardened service. The listener must be loopback (`--allow-nonloopback` is
 the explicit opt-out), and the target is fixed: it is not an open proxy. Check the path with
 `curl -i http://127.0.0.1:18124/`.
+
+**TUN mode and loopback-only services.** In TUN mode a connection to this device's tailnet address arrives on that address,
+not on `127.0.0.1`, so a service bound to loopback stops answering (userspace mode handed such connections to loopback).
+Either bind the service to the tailnet address too, or relay it with no proxy involved:
+
+    dragonctl forward --direct --allow-nonloopback 100.80.0.4:8850 127.0.0.1:8850
+
+The access policy still decides which devices may reach it.

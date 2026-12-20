@@ -89,13 +89,14 @@ async def _pipe(src, dst):
 
 
 class Forwarder:
-    def __init__(self, listen, target, socks=DEFAULT_SOCKS, allow_nonloopback=False, log=None):
+    def __init__(self, listen, target, socks=DEFAULT_SOCKS, allow_nonloopback=False, log=None, direct=False):
         self.listen = split_hostport(listen, "the listen address", True)
         self.target = split_hostport(target, "the target")
         self.socks = split_hostport(socks, "--socks")
         if not allow_nonloopback and not is_loopback(self.listen[0]):
             raise ForwardError("refusing to listen on %s: anything that can reach it gets into the tailnet. "
                                "Use 127.0.0.1, or pass --allow-nonloopback" % self.listen[0])
+        self.direct = direct   # dial TARGET straight, not through SOCKS5: a tailnet address on this host -> a loopback service
         self.log = log or (lambda msg: None)
         self.active = 0
         self.server = None
@@ -108,7 +109,10 @@ class Forwarder:
         up = None
         try:
             try:
-                up = await socks5_connect(self.socks, *self.target)
+                if self.direct:
+                    up = await asyncio.wait_for(asyncio.open_connection(*self.target), CONNECT_TIMEOUT)
+                else:
+                    up = await socks5_connect(self.socks, *self.target)
             except (ForwardError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as e:
                 self.log("connect to %s:%d failed: %s" % (self.target[0], self.target[1], e or type(e).__name__))
                 return
@@ -125,13 +129,13 @@ class Forwarder:
 
     async def serve_forever(self):
         await self.start()
-        self.log("forwarding %s:%d -> %s:%d through SOCKS5 %s:%d" % (self.listen + self.target + self.socks))
+        self.log("forwarding %s:%d -> %s:%d %s" % (self.listen + self.target + (("directly",) if self.direct else ("through SOCKS5 %s:%d" % self.socks,))))
         async with self.server:
             await self.server.serve_forever()
 
 
-def run(listen, target, socks=DEFAULT_SOCKS, allow_nonloopback=False, log=print):
-    f = Forwarder(listen, target, socks, allow_nonloopback, log)
+def run(listen, target, socks=DEFAULT_SOCKS, allow_nonloopback=False, log=print, direct=False):
+    f = Forwarder(listen, target, socks, allow_nonloopback, log, direct)
     try:
         asyncio.run(f.serve_forever())
     except KeyboardInterrupt:

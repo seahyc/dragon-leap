@@ -665,6 +665,23 @@ def test_forward_tunnels_to_a_fixed_target():
     asyncio.run(go())
 
 
+def test_forward_direct_relays_to_a_local_service_without_socks():
+    import asyncio
+    from dragonleap import forward
+
+    async def go():
+        async def echo(r, w):
+            w.write((await r.read(100)).upper()); await w.drain(); w.close()
+        svc = await asyncio.start_server(echo, "127.0.0.1", 0)
+        f = forward.Forwarder("127.0.0.1:0", "127.0.0.1:%d" % svc.sockets[0].getsockname()[1], socks="127.0.0.1:1", direct=True)
+        port = await f.start()   # the SOCKS proxy at 127.0.0.1:1 does not exist: direct must not touch it
+        r, w = await asyncio.open_connection("127.0.0.1", port)
+        w.write(b"approve"); await w.drain()
+        assert await asyncio.wait_for(r.read(), 5) == b"APPROVE"
+        f.server.close(); svc.close()
+    asyncio.run(go())
+
+
 def test_forward_refused_target_closes_the_client_and_keeps_serving():
     import asyncio
     from dragonleap import forward
