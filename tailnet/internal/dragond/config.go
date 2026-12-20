@@ -5,6 +5,8 @@ package dragond
 
 import (
 	"fmt"
+	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -41,12 +43,26 @@ type ProbeConfig struct {
 	MaxPingPeers int    `toml:"max_ping_peers"`
 }
 
+// DefaultTunName is the tunnel device the engine creates. macOS only has numbered utun
+// devices, so "utun" lets the kernel pick the next free one; Linux gets a stable named device.
+func DefaultTunName(goos string) string {
+	if goos == "darwin" {
+		return "utun"
+	}
+	return "dragon0"
+}
+
+var tunNameRE = map[string]*regexp.Regexp{
+	"darwin": regexp.MustCompile(`^utun[0-9]*$`),
+	"linux":  regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,14}$`),
+}
+
 func DefaultConfig() Config {
 	return Config{
 		StateDir: "/var/lib/dragonleap/dragond",
 		Engine: EngineConfig{
 			Binary: "/usr/local/lib/dragonleap/dragond-engine", CLI: "/usr/local/lib/dragonleap/dragond-engine-cli",
-			Mode: "auto", TunName: "dragon0",
+			Mode: "auto", TunName: DefaultTunName(runtime.GOOS),
 			// Not the stock Tailscale port, so a host that also runs Tailscale does not clash.
 			UDPPort: 41642, Socks5: "127.0.0.1:1056",
 		},
@@ -78,6 +94,9 @@ func (c *Config) Validate() error {
 	case "auto", "tun", "userspace":
 	default:
 		add("engine.mode must be auto, tun or userspace")
+	}
+	if re := tunNameRE[runtime.GOOS]; re != nil && !re.MatchString(c.Engine.TunName) {
+		add("engine.tun_name %q is not valid on %s", c.Engine.TunName, runtime.GOOS)
 	}
 	if c.Engine.UDPPort < 0 || c.Engine.UDPPort > 65535 {
 		add("engine.udp_port out of range")

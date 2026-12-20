@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install dragond on macOS as a per-user launch agent (no sudo). Run from this directory:
+# Install dragond on macOS as a per-user launch agent (no sudo; userspace mode only, see install-daemon.sh for TUN). Run from this directory:
 #   ./install.sh --bin /path/to/dragond --engine-dir /path/to/engine
 # --engine-dir holds dragond-engine and dragond-engine-cli (see tailnet/scripts/build-engine-darwin.sh).
 # Idempotent: never overwrites an existing dragond.toml or the device's state.

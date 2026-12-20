@@ -36,15 +36,30 @@ macos/install.sh --bin ../../tailnet/build/dragond --engine-dir /tmp/engine
 
 Everything lives in `~/Library/Application Support/DragonLeap/tailnet/` (the app owns its parent
 folder) and the log is `~/Library/Logs/DragonLeap/dragond.log`. `dragonctl` finds the socket there
-by default on macOS. Transparent access to tailnet names from every app needs TUN mode, which is
-not available on macOS yet; until then use the local SOCKS5 proxy. The engine's sha256 is whatever
+by default on macOS. The per-user agent cannot make a tunnel device (that needs root), so apps reach the
+tailnet only through the local SOCKS5 proxy (or `dragonctl forward`). The engine's sha256 is whatever
 your toolchain produced (the Go module proxy and checksum database verify the source), so pin it
 as `sha256` under `[engine]` in dragond.toml only after you build.
+
+**macOS, TUN mode (transparent access from every app).** `macos/install-daemon.sh` installs `dragond` as a root
+LaunchDaemon: a `utun` device, a route for the tailnet range and a `/etc/resolver` entry for MagicDNS, so
+`curl http://host.your.base.domain/` works with no proxy. Binaries go to `/usr/local/lib/dragonleap` (root-owned: root
+never runs code from a folder a user can write to), config to `/etc/dragonleap/dragond.toml`, state to
+`/var/lib/dragonleap/dragond`, and the socket is `/var/run/dragonleap/dragond.sock` for the `admin` group.
+
+```sh
+sudo macos/install-daemon.sh --bin ../../tailnet/build/dragond --engine-dir /tmp/engine
+```
+
+If the per-user agent is installed, its device identity (node key, tailnet address) moves to the daemon and the
+agent is disabled; `macos/uninstall-daemon.sh` reverses it. `mode = "auto"` keeps the safety rule: if the
+Tailscale app or any `tailscaled` is running when `dragond` starts, it stays in userspace mode and changes no
+routes or DNS; an explicit `mode = "tun"` beside one is refused.
 
 The socket is `0600` root-only unless `api.group` names a group. Pairing keys are read from a
 file or stdin and never appear on a command line.
 
-Files here: `dragond.toml.example`, `dragond.service`, `install.sh`.
+Files here: `dragond.toml.example`, `dragond.service`, `install.sh`, `dragond-forward.service.example`, and in `macos/`: `install.sh`, `install-daemon.sh`, `uninstall-daemon.sh`.
 
 
 ## Reaching a tailnet service from a tool that cannot use SOCKS5

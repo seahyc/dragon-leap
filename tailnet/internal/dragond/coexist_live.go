@@ -20,19 +20,29 @@ func LiveForeign(ownSocket string) []string {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		ps, _ := exec.CommandContext(ctx, "/bin/ps", "-axo", "pid=,args=").Output()
-		return append(ForeignFromPS(string(ps), ownSocket), ForeignFromAddrs(liveAddrs())...)
+		ev := ForeignFromPS(string(ps), ownSocket)
+		if OwnEngineRunning(string(ps), ownSocket) {
+			// Our own tunnel holds addresses inside Tailscale's blocks (the plane's ranges are carved from
+			// them), so address evidence is meaningless while our engine is up: rely on the process check.
+			return ev
+		}
+		return append(ev, ForeignFromAddrs(liveAddrs())...)
 	}
 	return nil
 }
 
-// HaveTunDevice says whether this build can bring up a kernel tunnel device. macOS runs in
-// userspace mode only for now, so it reports false there.
+// HaveTunDevice says whether this host can bring up a kernel tunnel device: /dev/net/tun on
+// Linux; on macOS utun devices are always available to root (whether we are root is checked
+// separately).
 func HaveTunDevice() bool {
-	if runtime.GOOS != "linux" {
-		return false
+	switch runtime.GOOS {
+	case "linux":
+		_, err := os.Stat("/dev/net/tun")
+		return err == nil
+	case "darwin":
+		return true
 	}
-	_, err := os.Stat("/dev/net/tun")
-	return err == nil
+	return false
 }
 
 func liveAddrs() map[string][]string {
@@ -79,6 +89,19 @@ func ForeignFromPS(ps, ownSocket string) []string {
 		}
 	}
 	return ev
+}
+
+// OwnEngineRunning says whether ps output shows our engine (its command line names ownSocket).
+func OwnEngineRunning(ps, ownSocket string) bool {
+	if ownSocket == "" {
+		return false
+	}
+	for _, line := range strings.Split(ps, "\n") {
+		if strings.Contains(line, "--socket="+ownSocket) {
+			return true
+		}
+	}
+	return false
 }
 
 // ForeignFromAddrs flags an interface that holds an address from Tailscale's ranges (the

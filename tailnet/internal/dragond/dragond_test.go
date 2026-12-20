@@ -335,3 +335,54 @@ func TestForeignFromAddrs(t *testing.T) {
 		t.Fatal("addresses just outside 100.64.0.0/10 must not match")
 	}
 }
+
+func TestTunNameDefaultsAndValidation(t *testing.T) {
+	if DefaultTunName("darwin") != "utun" || DefaultTunName("linux") != "dragon0" {
+		t.Fatal("default tunnel device names")
+	}
+	c := DefaultConfig()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("defaults must validate: %v", err)
+	}
+	c.Engine.TunName = "bad name with spaces/and-a-slash-that-is-far-too-long"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "tun_name") {
+		t.Fatalf("a bad device name must be refused, got %v", err)
+	}
+}
+
+func TestMacRootCanUseTunUnlessAnotherOverlayRuns(t *testing.T) {
+	// macOS reports a tunnel device to root, so auto picks tun when nothing else owns the routes.
+	if m, _, err := ResolveMode("auto", nil, true, true); m != "tun" || err != nil {
+		t.Fatalf("root with a tunnel device and no foreign overlay: %q %v", m, err)
+	}
+	if m, _, err := ResolveMode("auto", nil, false, true); m != "userspace" || err != nil {
+		t.Fatalf("a per-user agent (not root) stays userspace: %q %v", m, err)
+	}
+	foreign := ForeignFromPS("  412 /Applications/Tailscale.app/Contents/PlugIns/IPNExtension.appex/Contents/MacOS/IPNExtension\n", "")
+	if len(foreign) == 0 {
+		t.Fatal("the Tailscale network extension must count as foreign")
+	}
+	if m, _, _ := ResolveMode("auto", foreign, true, true); m != "userspace" {
+		t.Fatalf("a running Tailscale app keeps us in userspace: %q", m)
+	}
+	if _, _, err := ResolveMode("tun", foreign, true, true); err == nil {
+		t.Fatal("an explicit tun beside Tailscale is refused")
+	}
+}
+
+func TestOwnEngineIsRecognisedSoItsTunnelIsNotForeign(t *testing.T) {
+	sock := "/var/lib/dragonleap/dragond/engine/ts.sock"
+	ours := "  900 /usr/local/lib/dragonleap/dragond-engine --state=/x --socket=" + sock + " --port=41642 --tun=utun\n"
+	if !OwnEngineRunning(ours, sock) {
+		t.Fatal("our engine must be recognised")
+	}
+	if OwnEngineRunning("  412 /usr/local/bin/tailscaled --socket=/var/run/tailscaled.socket\n", sock) {
+		t.Fatal("another tailscaled is not ours")
+	}
+	if OwnEngineRunning(ours, "") {
+		t.Fatal("no socket, no match")
+	}
+	if len(ForeignFromPS(ours, sock)) != 0 {
+		t.Fatal("our engine is not foreign")
+	}
+}
