@@ -18,6 +18,24 @@ The Mac app and the iPhone app are one product: the same WireGuard exits, the sa
 - **A route that collides with the network the phone is standing on is dropped.** A phone on a LAN that uses the same subnet as a routed home LAN would otherwise send its replies to that LAN into the tunnel and cut its own connection to the machines next to it. If nothing is left, the tunnel parks. **Full mode parks on any network whose subnet the profile routes.**
 - The phone's tunnel address is on the WireGuard subnet, so the Mac (through its home link) reaches the phone there from anywhere.
 
+## Battery (`ios/Shared/Power.swift`, `ios/Shared/Telemetry.swift`)
+
+A phone's cellular radio stays in a high-power state for several seconds after every exchange, so what drains the battery is how often the phone sends, not how much. Two things send on their own:
+
+- **The control channel.** One long poll to the control plane. A command or a new profile answers it at once; otherwise the control plane holds it open and the phone sends again when it runs out.
+- **WireGuard keepalives** while the tunnel carries traffic. They keep the phone reachable from home through the carrier's network address translation (NAT), at the price of a radio wake every 25 seconds.
+
+| Power | Poll held | Keepalive on cellular | Keepalive on Wi-Fi |
+|---|---|---|---|
+| `baseline` (the first build) | 25 s | 25 s | 25 s |
+| `saver` (default) | 290 s | none | 25 s |
+
+Commands arrive at once in both: the held poll is answered as soon as a command is queued. With `saver` on cellular, home cannot start a connection to the phone while it sends nothing; the phone's own traffic still opens the way.
+
+**Telemetry.** With each check-in the phone reports counters: battery level and charging state, low power mode, thermal state, seconds per network type with the tunnel carrying or parked, check-ins (and how many were answered early or cut short to send changed status), failures, control channel bytes, tunnel bytes, and the CPU time of the extension and the app. No network names, addresses or places. The control plane keeps the last 2,000 samples per device. `dragonctl --device iphone battery [--hours H]` splits them into stretches of the same power setting, network and tunnel state and shows each stretch's cost per hour. Turn it off with `dragonctl --device iphone telemetry off` (or in the app).
+
+**Why not silent push.** An Apple Push Notification service (APNs) silent push wakes the app, not the tunnel extension, and iOS limits them to a few an hour and drops them in low power mode. The held poll already brings the phone down to about twelve check-ins an hour with commands arriving at once, without an APNs key on the control plane.
+
 ## Keys
 
 - The WireGuard private key is generated on the phone and stays in the iOS keychain (access group shared by the app and the extension). It is never shown, logged, or sent. The public key is shown in the app and reported to the control plane.
@@ -49,4 +67,4 @@ The phone reaches the control plane over the public internet, with no Tailscale 
 
 ## Not done yet
 
-Passkey enrolment (a one-time code stands in), silent push (the running extension holds a long poll, and a periodic background refresh covers a phone whose tunnel is not running), route data from the phone, rule proposals from agents, the local-country list, TestFlight distribution.
+Passkey enrolment (a one-time code stands in), route data from the phone, rule proposals from agents, the local-country list, TestFlight distribution.
