@@ -314,7 +314,7 @@ func TestForeignFromPSOnMac(t *testing.T) {
   901 /Users/me/Library/Application Support/DragonLeap/tailnet/lib/dragond-engine --socket=/Users/me/Library/Application Support/DragonLeap/tailnet/state/engine/ts.sock --tun=userspace-networking
   902 /bin/zsh -c echo tailscaled is mentioned here`
 	ev := ForeignFromPS(ps, "/Users/me/Library/Application Support/DragonLeap/tailnet/state/engine/ts.sock")
-	if len(ev) != 2 || ev[0] != "Tailscale network extension 88234" || ev[1] != "tailscaled process 900" {
+	if len(ev) != 1 || ev[0] != "tailscaled process 900" { // the idle network extension (88234) is not evidence
 		t.Fatalf("evidence = %q", ev)
 	}
 	if ev := ForeignFromPS("    1 /sbin/launchd\n 7 /Applications/Safari.app/Contents/MacOS/Safari\n", ""); len(ev) != 0 {
@@ -358,9 +358,14 @@ func TestMacRootCanUseTunUnlessAnotherOverlayRuns(t *testing.T) {
 	if m, _, err := ResolveMode("auto", nil, false, true); m != "userspace" || err != nil {
 		t.Fatalf("a per-user agent (not root) stays userspace: %q %v", m, err)
 	}
-	foreign := ForeignFromPS("  412 /Applications/Tailscale.app/Contents/PlugIns/IPNExtension.appex/Contents/MacOS/IPNExtension\n", "")
+	idle := ForeignFromPS("  412 /Library/SystemExtensions/X/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension\n", "")
+	if len(idle) != 0 {
+		t.Fatalf("a loaded but disconnected Tailscale extension owns nothing and must not block tun: %q", idle)
+	}
+	// A connected one holds a Tailscale address on its utun, which is what blocks us.
+	foreign := ForeignFromAddrs(map[string][]string{"utun4": {"100.99.1.2/32"}, "en0": {"192.168.1.5/24"}})
 	if len(foreign) == 0 {
-		t.Fatal("the Tailscale network extension must count as foreign")
+		t.Fatal("a connected Tailscale must count as foreign")
 	}
 	if m, _, _ := ResolveMode("auto", foreign, true, true); m != "userspace" {
 		t.Fatalf("a running Tailscale app keeps us in userspace: %q", m)

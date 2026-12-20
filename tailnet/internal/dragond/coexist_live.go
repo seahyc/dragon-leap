@@ -61,8 +61,10 @@ func liveAddrs() map[string][]string {
 }
 
 // ForeignFromPS reads `ps -axo pid=,args=` output (macOS) for a running Tailscale: the
-// daemon, the system or app-store network extension, or the menu bar app. Our own engine
-// (its command line names ownSocket) is skipped.
+// daemon. Our own engine (its command line names ownSocket) is skipped. The Tailscale app's
+// network extension is deliberately not evidence: macOS keeps it loaded while the VPN is off,
+// and then it owns no interface, routes or DNS. When it is connected it holds a Tailscale
+// address on an interface, which ForeignFromAddrs catches.
 func ForeignFromPS(ps, ownSocket string) []string {
 	var ev []string
 	for _, line := range strings.Split(ps, "\n") {
@@ -83,9 +85,6 @@ func ForeignFromPS(ps, ownSocket string) []string {
 		switch {
 		case base == "tailscaled" || strings.HasPrefix(base, "tailscaled "):
 			ev = append(ev, "tailscaled process "+pid)
-		case strings.HasPrefix(base, "io.tailscale.ipn.") && strings.HasSuffix(base, "network-extension"),
-			base == "IPNExtension":
-			ev = append(ev, "Tailscale network extension "+pid)
 		}
 	}
 	return ev
