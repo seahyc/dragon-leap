@@ -25,6 +25,7 @@
 #   dragonctl mark <exit> [emoji|auto]   the exit's picture in the panel (default: 🏯 home, 🏢 office, ☁️ vps, 🏮 else)
 #   dragonctl endpoint6 <exit> <host:port|off>   IPv6 front door, used when the network has IPv6
 #   dragonctl --device <name> status|up|down|mode split|full|on-demand cellular|wifi on|off   another device (the iPhone), through the control plane
+#   dragonctl --device <name> power saver|baseline | telemetry on|off | battery [--hours H]   the phone's battery: what it costs per hour, from its own counters
 #   dragonctl devices           every enrolled device and what it is doing
 #   dragonctl version           app, tunnel and dragonctl versions; `dragonctl update` checks now
 #   dragonctl mcp               MCP server on stdio (status, doctor, on, road, roads, layer, layers, relay_add, warp, off, routes)

@@ -40,11 +40,13 @@ enum WGIdentity {
 
 enum WgText {
     /// The wg-quick text for one exit. The private key is read from the keychain here, at the moment of use.
-    static func make(exit: ExitProfile, mode: String, routes: [String]) -> String {
+    /// `keepalive`: seconds between WireGuard keepalives, 0 for none (Shared/Power.swift picks it).
+    static func make(exit: ExitProfile, mode: String, routes: [String], keepalive: Int = 25) -> String {
         var t = "[Interface]\nPrivateKey = \(WGIdentity.privateKeyBase64)\nAddress = \(exit.address)\n"
         if mode == "full", !exit.dns.isEmpty { t += "DNS = \(exit.dns.joined(separator: ", "))\n" }
         t += "MTU = \(exit.mtu ?? 1280)\n"
-        t += "\n[Peer]\nPublicKey = \(exit.serverPublicKey)\nEndpoint = \(exit.endpoint)\nAllowedIPs = \(routes.joined(separator: ", "))\nPersistentKeepalive = 25\n"
+        t += "\n[Peer]\nPublicKey = \(exit.serverPublicKey)\nEndpoint = \(exit.endpoint)\nAllowedIPs = \(routes.joined(separator: ", "))\n"
+        if keepalive > 0 { t += "PersistentKeepalive = \(keepalive)\n" }
         return t
     }
 }
@@ -67,4 +69,6 @@ struct Status: Codable {
     var profileRev: Int
     var app: String
     var updated: Int
+    var power: String?              // "saver" or "baseline"
+    var telemetry: Telemetry?       // nil when the owner turned telemetry off
 }

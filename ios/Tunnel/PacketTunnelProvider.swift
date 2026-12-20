@@ -2,6 +2,8 @@
 //  1. carry a WireGuard tunnel when the plan (Shared/Plan.swift) says the current network should use it,
 //     and park otherwise (the extension stays up but WireGuard is stopped and nothing is routed here);
 //  2. keep one long-poll open to the control plane: push status, pull commands, apply them, answer.
+//     How long each poll is held, and the WireGuard keepalive, come from Shared/Power.swift; what the
+//     phone spends doing it is counted in Shared/Telemetry.swift and reported with the status.
 // iOS starts this extension by connect-on-demand, so it runs on every network and the control channel
 // never depends on the tunnel being up.
 import Foundation
@@ -9,6 +11,7 @@ import NetworkExtension
 import Network
 import WireGuardKit
 import os
+import UIKit
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let log = Logger(subsystem: DL.tunnelBundleID, category: "tunnel")
@@ -28,11 +31,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var poll: Task<SyncReply, Error>?
     private var stopped = false
     private var replanItem: DispatchWorkItem?
+    private var meter = Meter()          // touched on `queue` only
+    private var pokeItem: DispatchWorkItem?
 
     // MARK: lifecycle
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         loadShared()
+        DispatchQueue.main.async { UIDevice.current.isBatteryMonitoringEnabled = true }
         monitor.pathUpdateHandler = { [weak self] path in self?.queue.async { self?.pathChanged(path) } }
         monitor.start(queue: queue)
         // The first path report decides the first plan; the tunnel counts as started once that plan is in.
@@ -50,6 +56,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         loop?.cancel(); poll?.cancel()
         monitor.cancel()
         queue.async {
+            _ = self.meter.snapshot(battery: nil, charging: nil)
             if self.running { self.adapter.stop { _ in completionHandler() } } else { completionHandler() }
         }
     }
@@ -59,7 +66,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             switch messageData.first {
             case DL.msgReload:
                 self.loadShared()
-                self.replan { self.poke(); completionHandler?(Data("ok".utf8)) }
+                self.replan { self.poke(); completionHandler?(Data("ok".utf8)) }   // settings may have changed power
             case DL.msgStatus:
                 self.status { s in completionHandler?(try? JSONEncoder.snake.encode(s)) }
             default:
@@ -131,14 +138,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let routes = profile?.splitRoutes ?? []
         let new = Planner.decide(settings, net: net, local: Self.localPrefixes(), splitRoutes: routes, hasProfile: profile != nil)
         log.info("plan: \(String(describing: new), privacy: .public)")
-        act(new) { [weak self] in self?.plan = new; done?() }
+        act(new) { [weak self] in
+            guard let self else { return }
+            self.plan = new
+            self.meter.mark(net: self.net, carrying: !new.isParked)
+            done?()
+        }
     }
 
     private func act(_ new: Plan, _ done: @escaping () -> Void) {
         switch new {
         case .park:
             let stop: (@escaping () -> Void) -> Void = { next in
-                if self.running { self.adapter.stop { _ in self.running = false; self.parkedSettingsApplied = false; next() } } else { next() }
+                if self.running { self.adapter.stop { _ in self.queue.async { self.running = false; self.parkedSettingsApplied = false; self.meter.tunnelStopped(); next() } } } else { next() }
             }
             stop {
                 guard !self.parkedSettingsApplied else { return done() }
@@ -148,13 +160,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             guard let profile, let exitName = settings.exit ?? profile.exit ?? profile.exits.keys.sorted().first, let exit = profile.exits[exitName] else {
                 return act(.park(reason: "the profile has no exit"), done)
             }
-            let text = WgText.make(exit: exit, mode: mode, routes: routes)
+            let ka = Power.keepalive(settings, net: net)
+            let text = WgText.make(exit: exit, mode: mode, routes: routes, keepalive: ka)
             guard let config = try? TunnelConfiguration(fromWgQuickConfig: text, called: "dragonleap") else {
                 log.error("profile did not make a valid WireGuard configuration")
                 return act(.park(reason: "the profile is not valid"), done)
             }
             if running {
-                adapter.update(tunnelConfiguration: config) { [log] e in if let e { log.error("update failed: \(String(describing: e), privacy: .public)") }; done() }
+                adapter.update(tunnelConfiguration: config) { [log] e in
+                    if let e { log.error("update failed: \(String(describing: e), privacy: .public)") }
+                    done()
+                }
             } else {
                 adapter.start(tunnelConfiguration: config) { [log] e in
                     if let e { log.error("start failed: \(String(describing: e), privacy: .public)") } else { self.running = true; self.parkedSettingsApplied = false }
@@ -178,6 +194,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // MARK: status
 
+    /// The battery as UIKit reports it. Read on the main thread, used from `queue`.
+    private var battery: (level: Double?, state: String?) = (nil, nil)
+    private func readBattery(_ then: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            let d = UIDevice.current
+            let level = d.batteryLevel >= 0 ? Double(d.batteryLevel) : nil
+            let state: String? = [.unplugged: "unplugged", .charging: "charging", .full: "full"][d.batteryState]
+            self.queue.async { self.battery = (level, state); then() }
+        }
+    }
+
     private func status(_ done: @escaping (Status) -> Void) {
         func make(hs: Int?, rx: Int?, tx: Int?) -> Status {
             var routes: [String] = [], state = "parked", reason: String?
@@ -189,10 +216,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return Status(state: state, engaged: !plan.isParked, mode: settings.mode, exit: exit, network: net.rawValue, parkReason: reason, routes: routes,
                           enabled: settings.enabled, onDemand: ["cellular": settings.cellular, "wifi": settings.wifi], hold: settings.hold,
                           handshakeAgeS: hs, rxBytes: rx, txBytes: tx, profileRev: profileRev,
-                          app: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?", updated: Int(Date().timeIntervalSince1970))
+                          app: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?", updated: Int(Date().timeIntervalSince1970),
+                          power: settings.power, telemetry: settings.telemetry ? meter.snapshot(battery: battery.level, charging: battery.state) : nil)
         }
         guard running else { let s = make(hs: nil, rx: nil, tx: nil); Vault.setJSON("status", s); return done(s) }
-        adapter.getRuntimeConfiguration { text in
+        adapter.getRuntimeConfiguration { text in self.queue.async {
             var hs: Int?, rx: Int?, tx: Int?
             for line in (text ?? "").split(separator: "\n") {
                 let kv = line.split(separator: "=", maxSplits: 1).map(String.init)
@@ -204,18 +232,36 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 default: break
                 }
             }
+            if let rx, let tx { self.meter.tunnel(rx: rx, tx: tx) }
             let s = make(hs: hs, rx: rx, tx: tx)
             Vault.setJSON("status", s)
             done(s)
-        }
+        } }
     }
 
-    private func statusAsync() async -> Status { await withCheckedContinuation { c in queue.async { self.status { c.resume(returning: $0) } } } }
+    private func statusAsync() async -> Status {
+        await withCheckedContinuation { c in readBattery { self.status { c.resume(returning: $0) } } }
+    }
 
     // MARK: the control channel
 
-    /// Wake the long-poll so a changed status goes out at once.
-    private func poke() { poll?.cancel() }
+    /// Wake the long-poll so a changed status goes out soon. Changes that come close together (a network
+    /// change, then the replan, then the handshake) go out as one send.
+    private func poke() {
+        queue.async {
+            guard self.pokeItem == nil else { return }
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.pokeItem = nil
+                self.meter.t.pokes += 1
+                self.poll?.cancel()
+            }
+            self.pokeItem = item
+            self.queue.asyncAfter(deadline: .now() + Power.coalesce, execute: item)
+        }
+    }
+
+    private func onQueue<T>(_ f: @escaping () -> T) async -> T { await withCheckedContinuation { c in queue.async { c.resume(returning: f()) } } }
 
     private func startLoop() {
         loop = Task { [weak self] in
@@ -226,12 +272,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 let client = ControlClient(config: cfg, key: key)
                 let status = await self.statusAsync()
-                let rev = self.profileRev
-                let task = Task { try await client.sync(status: status, profileRev: rev, wait: 25) }
+                let (rev, wait) = await self.onQueue { (self.profileRev, Power.pollWait(self.settings, net: self.net)) }
+                let task = Task { try await client.sync(status: status, profileRev: rev, wait: wait) }
                 self.poll = task
+                defer { let b = client.bytes; self.queue.async { self.meter.t.polls += 1; self.meter.t.controlBytes += b } }
                 do {
                     let reply = try await task.value
                     failures = 0
+                    if reply.profile != nil || !reply.commands.isEmpty { self.queue.async { self.meter.t.wakes += 1 } }
                     if let p = reply.profile { self.adopt(p, rev: reply.profileRev) }
                     for c in reply.commands { await self.handle(c, client) }
                 } catch is CancellationError {
@@ -239,6 +287,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 } catch let e as URLError where e.code == .cancelled {
                 } catch {
                     failures += 1
+                    self.queue.async { self.meter.t.failures += 1 }
                     self.log.error("control plane: \(error.localizedDescription, privacy: .public)")
                     try? await Task.sleep(nanoseconds: UInt64(min(60, 2 << min(failures, 5))) * 1_000_000_000)
                 }

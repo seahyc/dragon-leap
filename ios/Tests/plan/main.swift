@@ -37,4 +37,21 @@ check(d(s, .cellular, cell, profile: false) == .park(reason: "no profile yet"), 
 s.hold = true
 check(d(s, .wifi, elsewhere) == .tunnel(mode: "split", routes: routes), "up engages on Wi-Fi now")
 check(d(s, .wifi, office) == .tunnel(mode: "split", routes: ["192.168.2.0/24"]), "up on the office LAN still leaves its subnet alone")
+// power: baseline is the first build's behaviour; saver holds the poll longer and drops cellular keepalives
+s = Settings()
+check(s.power == "saver" && s.telemetry, "saver and telemetry by default")
+check(Power.pollWait(s, net: .cellular) > 120 && Power.pollWait(s, net: .cellular) < 300, "saver holds the poll a few minutes, under the control plane's cap")
+check(Power.keepalive(s, net: .cellular) == 0 && Power.keepalive(s, net: .wifi) == 25, "saver: no keepalive on cellular, 25 s on Wi-Fi")
+s.power = "baseline"
+check(Power.pollWait(s, net: .cellular) == 25 && Power.keepalive(s, net: .cellular) == 25, "baseline is the old behaviour")
+// settings saved by an older build keep their values and pick up the new defaults
+let old = Data(#"{"enabled":true,"mode":"full","cellular":false,"wifi":true,"hold":false}"#.utf8)
+if let o = try? JSONDecoder().decode(Settings.self, from: old) {
+    check(o.mode == "full" && !o.cellular && o.wifi && o.power == "saver" && o.telemetry, "old settings decode with new defaults")
+} else { check(false, "old settings decode") }
+// commands
+var c = Settings()
+check(Commands.apply("power", ["power": "baseline"], to: &c, profile: nil).ok && c.power == "baseline", "power command")
+check(!Commands.apply("power", ["power": "turbo"], to: &c, profile: nil).ok, "power refuses nonsense")
+check(Commands.apply("telemetry", ["on": false], to: &c, profile: nil).ok && !c.telemetry, "telemetry off")
 print(failed == 0 ? "plan: all passed" : "plan: \(failed) failed"); exit(failed == 0 ? 0 : 1)

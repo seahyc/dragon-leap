@@ -20,6 +20,12 @@ enum Commands {
         case "exit":
             guard let e = args["exit"] as? String, profile?.exits[e] != nil else { return (false, ["error": "no such exit in the profile"]) }
             s.exit = e
+        case "power":
+            guard let p = args["power"] as? String, Power.profiles.contains(p) else { return (false, ["error": "power is saver or baseline"]) }
+            s.power = p
+        case "telemetry":
+            guard let on = args["on"] as? Bool else { return (false, ["error": "telemetry needs on: true or false"]) }
+            s.telemetry = on
         case "refresh_profile":
             break
         default:
