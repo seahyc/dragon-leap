@@ -1,0 +1,33 @@
+[Unit]
+Description=DragonLeap control plane (dragonplane + pinned Headscale)
+Documentation=https://github.com/seahyc/dragon-leap/tree/main/deploy/plane
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dragonplane
+Group=dragonplane
+ExecStart=/usr/local/bin/dragonplane serve --config /etc/dragonleap/plane.toml
+Restart=on-failure
+RestartSec=3
+# Listen on 443 without root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/dragonleap/plane
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

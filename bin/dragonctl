@@ -27,7 +27,16 @@
 #   dragonctl --device <name> status|up|down|mode split|full|on-demand cellular|wifi on|off   another device (the iPhone), through the control plane
 #   dragonctl devices           every enrolled device and what it is doing
 #   dragonctl version           app, tunnel and dragonctl versions; `dragonctl update` checks now
-#   dragonctl mcp               MCP server on stdio (status, doctor, on, road, roads, layer, layers, relay_add, warp, off, routes)
+# Tailnet (dragond + dragonplane; status and doctor above also report it). Change verbs only when asked:
+#   dragonctl netmap [--plane] [--json] | ping <peer> | derp-map | audit [--limit N]   read what the tailnet sees
+#   dragonctl device list|show <id> | acl show|validate FILE|proposals | proposals     read devices, policy, proposals
+#   dragonctl up --server URL (--key-file F|--key-stdin) | down | logout | exit set <peer>|none   this device
+#   dragonctl pair [--account A] [--ttl 10m] [--tag t] --key-out FILE | device revoke <id> --reason ".."
+#   dragonctl acl apply FILE --reason ".." | account create <name>
+#   dragonctl exit propose <peer> | routes propose <cidr> | acl propose FILE   each with --why "..": the user decides
+#   dragonctl approve|reject <id> [--acl --reason ".."]   the user's decision on a proposal (not an agent verb)
+#   dragonctl forward 127.0.0.1:PORT host:port [--socks ...]   local port forward into the tailnet (a service; for tools without SOCKS5)
+#   dragonctl mcp               MCP server on stdio (status, doctor, on, road, roads, layer, layers, relay_add, warp, off, routes, tailnet_*, devices, acl_get, derp_map, *_propose)
 set -euo pipefail
 export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 # This copy may live inside the signed app (it updates with it): never write .pyc files there.
@@ -35,7 +44,7 @@ export PYTHONDONTWRITEBYTECODE=1
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 
 case "${1:-}" in
-  --device|devices|status|on|off|road|roads|relay|warp|layer|layers|list|routes|rule|propose|answer|sample|add|remove|via|endpoint6|mark) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli "$@" ;;
+  --device|devices|status|on|off|road|roads|relay|warp|layer|layers|list|routes|rule|propose|answer|sample|add|remove|via|endpoint6|mark|up|down|logout|netmap|ping|exit|pair|device|acl|account|derp-map|audit|proposals|approve|reject|forward) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli "$@" ;;
   doctor) shift; PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.cli doctor "$@" ;;
   ip) curl -s -m 10 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc)=' | paste -sd' ' - ;;
   version)
@@ -47,5 +56,5 @@ case "${1:-}" in
     echo "$where" ;;
   update) open -g "dragonleap://update" && echo "checking for an update; it installs when the tunnel is quiet" ;;
   mcp) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.mcp ;;
-  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -4,3 +4,4 @@ build/
 __pycache__/
 ios/*.xcodeproj
 ios/27.2-27B52/
+/tailnet/build/

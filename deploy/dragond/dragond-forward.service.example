@@ -1,0 +1,32 @@
+# A local port forward into the tailnet, for tools that cannot use dragond's SOCKS5 proxy (userspace mode).
+# Copy to /etc/systemd/system/dragond-forward-NAME.service, set LISTEN and TARGET, then:
+#   systemctl daemon-reload && systemctl enable --now dragond-forward-NAME
+# LISTEN stays on loopback. TARGET is one tailnet host:port (a MagicDNS name works). The plane's access policy still decides
+# whether this device may reach it; if it may not, connections are closed and the reason is in the journal.
+[Unit]
+Description=DragonLeap port forward 127.0.0.1:PORT -> tailnet TARGET
+Documentation=https://github.com/seahyc/dragon-leap/tree/main/deploy/dragond
+After=network-online.target dragond.service
+Wants=dragond.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/dragonctl forward 127.0.0.1:PORT TARGET_HOST:TARGET_PORT
+Restart=always
+RestartSec=2
+DynamicUser=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+LockPersonality=true
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

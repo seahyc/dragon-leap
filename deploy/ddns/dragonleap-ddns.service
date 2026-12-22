@@ -1,0 +1,22 @@
+[Unit]
+Description=DragonLeap DDNS: point one DNS name at this host's public address
+Documentation=file:/usr/local/share/dragonleap/ddns/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dragonleap-ddns --config /etc/dragonleap/ddns.env
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/dragonleap-ddns
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+UMask=0027

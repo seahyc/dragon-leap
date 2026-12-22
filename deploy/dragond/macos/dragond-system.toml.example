@@ -1,0 +1,22 @@
+# dragond configuration for the macOS system daemon (TUN mode). install-daemon.sh renders this to
+# /etc/dragonleap/dragond.toml. Unknown keys are refused.
+state_dir = "/var/lib/dragonleap/dragond"
+
+[engine]
+binary = "/usr/local/lib/dragonleap/dragond-engine"      # pinned tailscaled, built from the pinned tag
+cli    = "/usr/local/lib/dragonleap/dragond-engine-cli"  # pinned tailscale CLI, same release
+# auto: a utun device with routes and MagicDNS when nothing else owns them; the local SOCKS5 proxy
+# when the Tailscale app (or any tailscaled) is running, so this never stacks on top of it.
+mode = "auto"
+tun_name = "utun"       # the kernel picks the next free utunN
+udp_port = 41642        # not Tailscale's 41641
+socks5 = "127.0.0.1:1056"
+
+[api]
+socket = "/var/run/dragonleap/dragond.sock"
+group = "admin"         # members of the admin group (the Mac's administrators) may use the socket
+
+[probes]
+interval = "20s"
+timeout = "5s"
+max_ping_peers = 8

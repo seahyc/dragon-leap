@@ -146,6 +146,13 @@ To run it you need a signed build, because system extensions need an Apple Devel
 
 The pictures in this README come from the app itself: `open -g 'dragonleap://snapshot?dir=/tmp/shots&demo=1'` draws the panel to PNG files over made-up exits and numbers, which is what the public pictures use (drop `&demo=1` for your own). The diagrams are HTML in [`docs/images/src`](docs/images/src); `bash docs/images/src/render.sh` redraws them.
 
+## DragonLeap Tailnet (new, Linux first)
+
+Separate from the Mac app above: a private network across your own devices on a control plane you
+run, built on Headscale and the Tailscale engine. DragonLeap operates no servers; you run
+`dragonplane`. It is not "no servers, no account" like the app. See [tailnet/README.md](tailnet/README.md)
+and the [product brief](docs/tailnet/00-product-brief.md).
+
 ## Status
 
 A personal project that I use every day, shared as is. Version 0.4.1.
