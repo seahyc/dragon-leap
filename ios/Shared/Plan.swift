@@ -16,6 +16,23 @@ struct Settings: Codable, Equatable {
     var wifi = false              // on-demand: engage on Wi-Fi (any Wi-Fi: a network that collides is still left alone)
     var exit: String?             // which exit of the profile; nil = the profile's default
     var hold = false              // `up` engages now whatever the policy says, until the network changes
+    var power = "saver"           // "saver" or "baseline": how often the phone wakes its radio (Shared/Power.swift)
+    var telemetry = true          // report battery, wake and CPU counters with the status (opt-out)
+
+    init() {}
+    // Settings saved by an older build lack the newer keys: keep what is there, default the rest.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Settings()
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? d.mode
+        cellular = try c.decodeIfPresent(Bool.self, forKey: .cellular) ?? d.cellular
+        wifi = try c.decodeIfPresent(Bool.self, forKey: .wifi) ?? d.wifi
+        exit = try c.decodeIfPresent(String.self, forKey: .exit)
+        hold = try c.decodeIfPresent(Bool.self, forKey: .hold) ?? d.hold
+        power = try c.decodeIfPresent(String.self, forKey: .power) ?? d.power
+        telemetry = try c.decodeIfPresent(Bool.self, forKey: .telemetry) ?? d.telemetry
+    }
 }
 
 enum Plan: Equatable {

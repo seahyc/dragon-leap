@@ -23,12 +23,13 @@ final class ControlClient {
     let config: ControlConfig
     private let key: DeviceKey
     private let session: URLSession
+    private(set) var bytes = 0           // request and response bodies, for telemetry
 
     init(config: ControlConfig, key: DeviceKey) {
         self.config = config
         self.key = key
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 90
+        c.timeoutIntervalForRequest = 330    // a held poll sends nothing until it is answered (Shared/Power.swift)
         c.waitsForConnectivity = false
         session = URLSession(configuration: c)
     }
@@ -48,22 +49,27 @@ final class ControlClient {
         req.setValue(String(time), forHTTPHeaderField: "x-dl-time")
         req.setValue(nonce, forHTTPHeaderField: "x-dl-nonce")
         req.setValue(try key.signature(text), forHTTPHeaderField: "x-dl-sig")
-        return try await Self.run(session, req)
+        bytes += raw.count
+        let (obj, n) = try await Self.runCounting(session, req)
+        bytes += n
+        return obj
     }
 
-    static func run(_ session: URLSession, _ req: URLRequest) async throws -> [String: Any] {
+    static func run(_ session: URLSession, _ req: URLRequest) async throws -> [String: Any] { try await runCounting(session, req).0 }
+
+    static func runCounting(_ session: URLSession, _ req: URLRequest) async throws -> ([String: Any], Int) {
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard code == 200 else { throw ControlError.http(code, obj["error"] as? String ?? "") }
-        return obj
+        return (obj, data.count)
     }
 
     /// Push status and pull commands in one call; with `wait` the call is held open until a command arrives.
     func sync(status: Status?, profileRev: Int, wait: Int) async throws -> SyncReply {
         var body: [String: Any] = ["profile_rev": profileRev, "wait": wait, "wg_public_key": WGIdentity.publicKeyBase64]
         if let status, let d = try? JSONEncoder.snake.encode(status), let j = try? JSONSerialization.jsonObject(with: d) { body["status"] = j }
-        let r = try await signed("/v1/sync", body, timeout: TimeInterval(wait + 20))
+        let r = try await signed("/v1/sync", body, timeout: TimeInterval(wait + 30))
         let cmds = (r["commands"] as? [[String: Any]] ?? []).compactMap { c -> Command? in
             guard let id = c["id"] as? String, let op = c["op"] as? String else { return nil }
             return Command(id: id, op: op, args: c["args"] as? [String: Any] ?? [:], by: c["by"] as? String ?? "?")

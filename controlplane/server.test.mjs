@@ -114,3 +114,25 @@ test('a profile set by the admin reaches the phone once, by revision', async () 
   assert.equal(b.body.profile, undefined);
   t.close();
 });
+
+test('telemetry is kept as history, and power and telemetry commands are checked', async () => {
+  const t = await rig();
+  await t.enroll();
+  const lease = await t.admin('POST', '/admin/lease', { label: 'battery', scope: 'switch', hours: 1 });
+  const tel = (polls) => ({ since: 1, battery: 0.8, polls, seconds: { 'cellular.parked': 60 * polls } });
+  await t.call('/v1/sync', { status: { state: 'parked', network: 'cellular', power: 'saver', telemetry: tel(1) } });
+  await t.call('/v1/sync', { status: { state: 'parked', network: 'cellular', power: 'saver', telemetry: tel(2) } });
+  await t.call('/v1/sync', { status: { state: 'parked', network: 'cellular' } });   // telemetry off: no sample
+  const h = await t.agent('GET', '/v1/devices/iphone/history?since=0', lease.token);
+  assert.equal(h.status, 200);
+  assert.deepEqual(h.body.history.map((x) => x.polls), [1, 2]);
+  assert.equal(h.body.history[0].network, 'cellular'); assert.equal(h.body.history[0].power, 'saver');
+  assert.equal((await t.agent('GET', '/v1/devices/iphone/history?since=9999999999', lease.token)).body.history.length, 0);
+  // the device view stays small: no history in it
+  assert.equal((await t.agent('GET', '/v1/devices/iphone', lease.token)).body.history, undefined);
+  assert.equal((await t.agent('POST', '/v1/devices/iphone/commands', lease.token, { op: 'power', args: { power: 'turbo' } })).status, 400);
+  assert.equal((await t.agent('POST', '/v1/devices/iphone/commands', lease.token, { op: 'telemetry', args: { on: 'yes' } })).status, 400);
+  assert.equal((await t.agent('POST', '/v1/devices/iphone/commands', lease.token, { op: 'power', args: { power: 'baseline' } })).status, 200);
+  t.close();
+});
+

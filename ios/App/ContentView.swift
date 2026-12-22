@@ -28,6 +28,14 @@ struct ContentView: View {
                     Toggle("On-demand on Wi-Fi", isOn: Binding(get: { m.settings.wifi }, set: { v in m.set { $0.wifi = v } }))
                     Toggle("Tunnel enabled", isOn: Binding(get: { m.settings.enabled }, set: { v in m.set { $0.enabled = v } }))
                 }
+                Section("Battery") {
+                    Picker("Power", selection: Binding(get: { m.settings.power }, set: { v in m.set { $0.power = v } })) {
+                        Text("Saver").tag("saver"); Text("Baseline").tag("baseline")
+                    }.pickerStyle(.segmented)
+                    Toggle("Report battery and wake counts", isOn: Binding(get: { m.settings.telemetry }, set: { v in m.set { $0.telemetry = v } }))
+                    Text("Saver checks in with the control plane every five minutes when idle and sends no keepalives on cellular, so the radio can sleep. Commands still arrive at once. The report has counters and the battery level, no networks or places.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("Control plane") {
                     if let c = m.control {
                         row("Enrolled as", c.name)

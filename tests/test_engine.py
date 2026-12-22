@@ -357,6 +357,29 @@ def test_device_commands_talk_to_the_control_plane():
         for k, v in old.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
+def test_device_battery_report_splits_by_power_network_and_state():
+    """dragonctl --device NAME battery: each stretch of the same setting gets its own per-hour cost."""
+    from dragonleap import device
+    def x(t, power, net, state, polls, cpu, batt, charging="unplugged"):
+        return {"t": t, "since": 1, "power": power, "network": net, "state": state, "polls": polls, "wakes": 0, "pokes": 0,
+                "failures": 0, "control_bytes": polls * 1000, "tunnel_rx": 0, "tunnel_tx": 0, "cpu_s": cpu, "app_cpu_s": 0,
+                "battery": batt, "charging": charging}
+    h = [x(0, "baseline", "cellular", "parked", 0, 0.0, 0.90), x(3600, "baseline", "cellular", "parked", 144, 36.0, 0.86),
+         x(3700, "saver", "cellular", "parked", 144, 36.0, 0.86), x(7300, "saver", "cellular", "parked", 156, 39.0, 0.85),
+         x(7400, "saver", "wifi", "up", 156, 39.0, 0.85, "charging"), x(9200, "saver", "wifi", "up", 162, 40.0, 0.90, "charging")]
+    rows = device.segments(h)
+    assert [(r["power"], r["network"], r["tunnel"]) for r in rows] == [("baseline", "cellular", "parked"), ("saver", "cellular", "parked"), ("saver", "wifi", "carrying")], rows
+    assert rows[0]["polls_per_h"] == 144 and rows[0]["cpu_s_per_h"] == 36 and rows[0]["battery_pct_per_h"] == 4, rows[0]
+    assert rows[1]["polls_per_h"] == 12 and rows[1]["battery_pct_per_h"] == 1, rows[1]
+    assert "battery_pct_per_h" not in rows[2], "a charging stretch says nothing about drain"
+    text = device.battery_text("iphone", rows)
+    assert "baseline · cellular · parked" in text and "144 check-ins/h" in text and "battery −4.0%/h" in text, text
+    assert device.battery_text("iphone", []).startswith("iphone: no telemetry")
+    line = device.line({"name": "iphone", "last_seen_s_ago": 5, "status": {"state": "parked", "park_reason": "offline", "network": "none",
+                        "on_demand": {}, "power": "saver", "telemetry": {"battery": 0.42, "charging": "unplugged", "low_power": True}}})
+    assert "battery 42% unplugged, low power mode · power saver" in line, line
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

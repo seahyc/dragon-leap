@@ -161,6 +161,12 @@ final class Model: ObservableObject {
 
     // MARK: background refresh: the extension polls while it runs; this covers a phone whose tunnel is not running
 
+    nonisolated static func saveCPU() {
+        var cpu: AppCPU = Vault.getJSON("app-cpu") ?? AppCPU()
+        cpu.total = cpu.launchBase + ProcessCPU.seconds()
+        Vault.setJSON("app-cpu", cpu)
+    }
+
     nonisolated static func scheduleRefresh() {
         let r = BGAppRefreshTaskRequest(identifier: DL.refreshTask)
         r.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)

@@ -14,6 +14,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -105,8 +106,68 @@ def line(d):
     head += f" · on-demand: cellular {'on' if od.get('cellular') else 'off'}, wifi {'on' if od.get('wifi') else 'off'}"
     if st.get("enabled") is False:
         head += " · turned down"
+    tel = st.get("telemetry") or {}
+    if tel.get("battery") is not None:
+        head += f" · battery {round(tel['battery'] * 100)}%" + (f" {tel['charging']}" if tel.get("charging") else "")
+        if tel.get("low_power"):
+            head += ", low power mode"
+    if st.get("power"):
+        head += f" · power {st['power']}"
     stale = seen is not None and seen > 120
     return head + f" · seen {ago(seen)}" + (" (phone not answering: status may be old)" if stale else "")
+
+
+COUNTERS = ("polls", "wakes", "pokes", "failures", "control_bytes", "tunnel_rx", "tunnel_tx", "cpu_s", "app_cpu_s")
+
+
+def segments(history):
+    """Split samples into runs with the same power setting, network and tunnel state, and work out what each
+    run cost per hour. Counters only grow, so a run's cost is its last sample minus its first."""
+    runs, cur = [], []
+    for x in history:
+        key = (x.get("power"), x.get("network"), x.get("state") == "parked")
+        if cur and (key != cur[0][0] or x.get("since") != cur[-1][1].get("since")):
+            runs.append(cur); cur = []
+        cur.append((key, x))
+    if cur:
+        runs.append(cur)
+    out = []
+    for run in runs:
+        (power, net, parked), a, b = run[0][0], run[0][1], run[-1][1]
+        hours = (b["t"] - a["t"]) / 3600
+        row = {"power": power, "network": net, "tunnel": "parked" if parked else "carrying", "from": a["t"], "to": b["t"],
+               "minutes": round(hours * 60), "samples": len(run)}
+        if hours > 0:
+            for k in COUNTERS:
+                if k in a and k in b:
+                    row[k + "_per_h"] = round((b[k] - a[k]) / hours, 3 if k.endswith("cpu_s") else 1)
+            if a.get("battery") is not None and b.get("battery") is not None and b.get("charging") != "charging" and a.get("charging") != "charging":
+                row["battery_pct_per_h"] = round((a["battery"] - b["battery"]) * 100 / hours, 2)
+        out.append(row)
+    return out
+
+
+def battery_text(name, rows):
+    if not rows:
+        return f"{name}: no telemetry in that window (is telemetry on, and has the phone checked in?)"
+    lines = [f"{name}: cost per hour, by stretch of the same power setting, network and tunnel state"]
+    for r in rows:
+        when = time.strftime("%d %b %H:%M", time.localtime(r["from"]))
+        bits = [f"{r.get('power') or '?'} · {r['network']} · {r['tunnel']} · from {when} for {r['minutes']} min"]
+        if "battery_pct_per_h" in r:
+            bits.append(f"battery −{r['battery_pct_per_h']}%/h")
+        if "polls_per_h" in r:
+            bits.append(f"{r['polls_per_h']:g} check-ins/h ({r.get('wakes_per_h', 0):g} with news, {r.get('pokes_per_h', 0):g} status sends)")
+        if "cpu_s_per_h" in r:
+            bits.append(f"CPU {r['cpu_s_per_h']:g} s/h")
+        if "control_bytes_per_h" in r:
+            bits.append(f"control {round(r['control_bytes_per_h'] / 1024, 1):g} KB/h")
+        if r.get("tunnel_rx_per_h") or r.get("tunnel_tx_per_h"):
+            bits.append(f"tunnel ↓{round(r.get('tunnel_rx_per_h', 0) / 1024):g} ↑{round(r.get('tunnel_tx_per_h', 0) / 1024):g} KB/h")
+        if r.get("failures_per_h"):
+            bits.append(f"{r['failures_per_h']:g} failed/h")
+        lines.append("  " + " · ".join(bits))
+    return "\n".join(lines)
 
 
 def send(name, op, args=None, wait=25):
@@ -157,8 +218,27 @@ def main(name, argv):
                 return out(d, line(d))
             r = send(name, "on_demand", args, wait)
             out(r, line({"name": name, "status": r.get("device_status"), "last_seen_s_ago": r.get("last_seen_s_ago")}))
+        elif verb == "power":
+            if rest not in (["saver"], ["baseline"]):
+                raise DeviceError("usage: dragonctl --device NAME power saver|baseline")
+            r = send(name, "power", {"power": rest[0]}, wait)
+            out(r, line({"name": name, "status": r.get("device_status"), "last_seen_s_ago": r.get("last_seen_s_ago")}))
+        elif verb == "telemetry":
+            if rest not in (["on"], ["off"]):
+                raise DeviceError("usage: dragonctl --device NAME telemetry on|off")
+            r = send(name, "telemetry", {"on": rest[0] == "on"}, wait)
+            out(r, line({"name": name, "status": r.get("device_status"), "last_seen_s_ago": r.get("last_seen_s_ago")}))
+        elif verb == "battery":
+            hours = 24.0
+            if rest[:1] == ["--hours"] and len(rest) > 1:
+                hours = float(rest[1])
+            elif rest:
+                raise DeviceError("usage: dragonctl --device NAME battery [--hours H]")
+            since = int(time.time() - hours * 3600)
+            rows = segments(call("GET", f"/v1/devices/{name}/history?since={since}")["history"])
+            out({"name": name, "since": since, "segments": rows}, battery_text(name, rows))
         else:
-            raise DeviceError(f"{verb}: not available for a device yet (status, up, down, mode, on-demand)")
+            raise DeviceError(f"{verb}: not available for a device yet (status, up, down, mode, on-demand, power, telemetry, battery)")
     except DeviceError as e:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(1)

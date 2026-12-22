@@ -25,6 +25,7 @@
 #   dragonctl mark <exit> [emoji|auto]   the exit's picture in the panel (default: 🏯 home, 🏢 office, ☁️ vps, 🏮 else)
 #   dragonctl endpoint6 <exit> <host:port|off>   IPv6 front door, used when the network has IPv6
 #   dragonctl --device <name> status|up|down|mode split|full|on-demand cellular|wifi on|off   another device (the iPhone), through the control plane
+#   dragonctl --device <name> power saver|baseline | telemetry on|off | battery [--hours H]   the phone's battery: what it costs per hour, from its own counters
 #   dragonctl devices           every enrolled device and what it is doing
 #   dragonctl version           app, tunnel and dragonctl versions; `dragonctl update` checks now
 # Tailnet (dragond + dragonplane; status and doctor above also report it). Change verbs only when asked:
@@ -56,5 +57,5 @@ case "${1:-}" in
     echo "$where" ;;
   update) open -g "dragonleap://update" && echo "checking for an update; it installs when the tunnel is quiet" ;;
   mcp) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.mcp ;;
-  *) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,/^set /{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

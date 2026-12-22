@@ -1,0 +1,29 @@
+// How often the phone wakes its radio. Pure rules, tested in ios/Tests/plan.
+//
+// A phone's cellular radio stays in a high-power state for several seconds after each exchange, so what
+// costs battery is how often something is sent, not how much. Two things send on their own:
+//  - the control channel: one long poll, answered at once when a command arrives, otherwise held open
+//    until `pollWait` runs out and then sent again;
+//  - WireGuard keepalives while the tunnel carries traffic, which keep the phone reachable from home
+//    through the carrier's NAT (network address translation) but wake the radio every few seconds.
+// "baseline" is how the first build behaved; "saver" holds the poll ten times longer and drops
+// keepalives on cellular, where the radio is expensive. Commands still arrive at once in both.
+import Foundation
+
+enum Power {
+    static let profiles = ["saver", "baseline"]
+
+    /// Seconds the control plane may hold one poll open.
+    static func pollWait(_ s: Settings, net: NetType) -> Int {
+        s.power == "baseline" ? 25 : 290
+    }
+
+    /// Seconds between WireGuard keepalives, 0 for none.
+    static func keepalive(_ s: Settings, net: NetType) -> Int {
+        if s.power == "baseline" { return 25 }
+        return net == .cellular ? 0 : 25
+    }
+
+    /// Seconds to gather status changes into one send.
+    static let coalesce: Double = 2
+}

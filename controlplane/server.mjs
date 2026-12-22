@@ -19,9 +19,10 @@ import os from 'node:os';
 
 const SKEW_S = 120;
 const MAX_BODY = 256 * 1024;
-const MAX_WAIT_S = 55;
+const MAX_WAIT_S = 300;        // a phone holds one poll this long between check-ins (ios/Shared/Power.swift)
+const HISTORY = 2000;         // telemetry samples kept per device
 const SCOPES = ['read', 'propose', 'switch'];
-const OPS = new Set(['up', 'down', 'mode', 'on_demand', 'exit', 'refresh_profile']);
+const OPS = new Set(['up', 'down', 'mode', 'on_demand', 'exit', 'refresh_profile', 'power', 'telemetry']);
 const SPKI_P256 = Buffer.from('3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hex');
 
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -165,8 +166,18 @@ export class Service {
     return d;
   }
 
+  /** Keep the status, and its telemetry as a time series so battery work can compare windows. */
+  record(d, status) {
+    d.status = { ...status, received: now() };
+    const t = status.telemetry;
+    if (!t || typeof t !== 'object') return;
+    d.history = d.history ?? [];
+    d.history.push({ t: now(), state: status.state, network: status.network, power: status.power ?? null, ...t });
+    if (d.history.length > HISTORY) d.history.splice(0, d.history.length - HISTORY);
+  }
+
   async sync(d, body) {
-    if (body.status) { d.status = { ...body.status, received: now() }; }
+    if (body.status) this.record(d, body.status);
     if (body.wg_public_key) d.wg_public_key = body.wg_public_key;
     d.last_seen = now();
     const pending = () => Object.values(this.db.s.commands).filter((c) => c.device === d.id && c.state === 'pending');
@@ -184,7 +195,7 @@ export class Service {
     const c = this.db.s.commands[body.id];
     if (!c || c.device !== d.id) throw httpError(404, 'no such command');
     c.state = 'done'; c.ok = !!body.ok; c.result = body.result ?? null; c.acked = now();
-    if (body.status) d.status = { ...body.status, received: now() };
+    if (body.status) this.record(d, body.status);
     this.db.audit(`device:${d.id}`, 'ack', { command: c.id, ok: c.ok });
     this.db.save();
     this.onAck(c.id);
@@ -210,6 +221,8 @@ export class Service {
     const a = body.args ?? {};
     if (body.op === 'mode' && !['split', 'full'].includes(a.mode)) throw httpError(400, 'mode is split or full');
     if (body.op === 'on_demand' && !['cellular', 'wifi'].some((k) => typeof a[k] === 'boolean')) throw httpError(400, 'on_demand needs cellular and/or wifi booleans');
+    if (body.op === 'power' && !['saver', 'baseline'].includes(a.power)) throw httpError(400, 'power is saver or baseline');
+    if (body.op === 'telemetry' && typeof a.on !== 'boolean') throw httpError(400, 'telemetry needs on: true or false');
     const c = { id: `c_${rand(6)}`, device: d.id, op: body.op, args: a, by: lease.label, created: now(), state: 'pending' };
     this.db.s.commands[c.id] = c;
     // keep the queue short
@@ -251,6 +264,11 @@ export function publicHandler(svc, prefix = '/dl') {
       let g;
       if (m === 'GET' && p === '/v1/devices') { svc.authLease(req, 'read'); return send(res, 200, { devices: Object.values(svc.db.s.devices).map((d) => svc.view(d)) }); }
       if (m === 'GET' && (g = /^\/v1\/devices\/([\w-]+)$/.exec(p))) { svc.authLease(req, 'read'); return send(res, 200, svc.view(svc.byName(g[1]))); }
+      if (m === 'GET' && (g = /^\/v1\/devices\/([\w-]+)\/history$/.exec(p))) {
+        svc.authLease(req, 'read');
+        const since = Number(new URLSearchParams(url.split('?')[1] ?? '').get('since') ?? 0);
+        return send(res, 200, { history: (svc.byName(g[1]).history ?? []).filter((x) => x.t >= since) });
+      }
       if (m === 'POST' && (g = /^\/v1\/devices\/([\w-]+)\/commands$/.exec(p))) { const l = svc.authLease(req, 'switch'); return send(res, 200, await svc.command(l, g[1], json())); }
       if (m === 'GET' && (g = /^\/v1\/commands\/(c_[0-9a-f]+)$/.exec(p))) { svc.authLease(req, 'read'); const c = svc.db.s.commands[g[1]]; if (!c) throw httpError(404, 'no such command'); return send(res, 200, c); }
       throw httpError(404, 'not found');
