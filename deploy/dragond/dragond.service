@@ -1,0 +1,27 @@
+[Unit]
+Description=DragonLeap device daemon (dragond + pinned Tailscale engine)
+Documentation=https://github.com/seahyc/dragon-leap/tree/main/deploy/dragond
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The engine needs root for the TUN device, routes and DNS. In userspace mode it needs none of it.
+ExecStart=/usr/local/bin/dragond run --config /etc/dragonleap/dragond.toml
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=dragonleap
+RuntimeDirectoryMode=0750
+StateDirectory=dragonleap/dragond
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

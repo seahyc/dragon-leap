@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- A per-user launch agent: no root needed in userspace mode. install.sh fills in @SUPPORT@ and @LOGS@. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.dragonleap.dragond</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@SUPPORT@/bin/dragond</string>
+    <string>run</string>
+    <string>--config</string>
+    <string>@SUPPORT@/dragond.toml</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>@LOGS@/dragond.log</string>
+  <key>StandardErrorPath</key><string>@LOGS@/dragond.log</string>
+</dict>
+</plist>

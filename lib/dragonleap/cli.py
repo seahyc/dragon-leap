@@ -1,11 +1,11 @@
-"""dragonctl status/on/off/list (engine-aware, via core) and doctor (the slow, thorough check)."""
+"""dragonctl status/on/off/list (engine-aware, via core) and doctor (the slow, thorough check), plus the tailnet verbs (tailnet.py)."""
 
 import argparse
 import json
 import sys
 import time
 
-from . import core, probes, routes
+from . import core, probes, routes, tailnet
 
 
 def human(d):
@@ -206,8 +206,9 @@ def main(argv=None):
         return device.devices("--json" in argv)
     ap = argparse.ArgumentParser(prog="dragonctl")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("doctor"); p.add_argument("--json", action="store_true"); p.add_argument("--deep", action="store_true")
-    p = sub.add_parser("status"); p.add_argument("--json", action="store_true")
+    tp = tailnet.common_parser()
+    p = sub.add_parser("doctor", parents=[tp]); p.add_argument("--json", action="store_true"); p.add_argument("--deep", action="store_true")
+    p = sub.add_parser("status", parents=[tp]); p.add_argument("--json", action="store_true")
     p = sub.add_parser("on"); p.add_argument("exit")
     p.add_argument("--road", help="direct, a relay (oracle), or another exit to carry this one (office)")
     p.add_argument("--layer", help="a layer on top (warp, or one added with layer add), or off")
@@ -224,7 +225,6 @@ def main(argv=None):
     p = sub.add_parser("add"); p.add_argument("name"); p.add_argument("conf")
     p = sub.add_parser("remove"); p.add_argument("name")
     p = sub.add_parser("via"); p.add_argument("exit", nargs="?"); p.add_argument("through", nargs="?")
-    p = sub.add_parser("routes"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("rule"); p.add_argument("op", choices=["add", "rm"]); p.add_argument("what")
     p.add_argument("--why"); p.add_argument("--by", default="agent")
     p = sub.add_parser("propose"); p.add_argument("what"); p.add_argument("--why", required=True)
@@ -233,13 +233,17 @@ def main(argv=None):
     sub.add_parser("sample")
     p = sub.add_parser("mark"); p.add_argument("exit"); p.add_argument("glyph", nargs="?", default="auto", help="one emoji or character, or auto")
     p = sub.add_parser("endpoint6"); p.add_argument("exit"); p.add_argument("endpoint", help="host:port, or off")
+    tailnet.add_parsers(sub, tp)   # netmap, ping, up, down, logout, exit, routes, pair, device, acl, ...
     a = ap.parse_args(argv)
     if a.cmd == "doctor":
-        d = probes.diagnose(deep=a.deep)
-        print(json.dumps(d, indent=1, ensure_ascii=False) if a.json else human(d))
+        rc = tailnet.cmd_doctor(a, probes.diagnose(deep=a.deep) if tailnet.classic_available() else None, human)
+        sys.exit(rc) if rc else None
     elif a.cmd == "status":
-        s = core.status()
-        print(json.dumps(s, ensure_ascii=False) if a.json else show(s))
+        rc = tailnet.cmd_status(a, core.status() if tailnet.classic_available() else None, show)
+        sys.exit(rc) if rc else None
+    elif a.cmd in tailnet.VERBS and not (a.cmd == "routes" and a.sub is None):
+        rc = tailnet.run(a)
+        sys.exit(rc) if rc else None
     elif a.cmd == "on":
         names = core.exits()
         x = resolve_exit(a.exit, names)
@@ -328,7 +332,7 @@ def main(argv=None):
         print(routes._send("endpoint6", exit=resolve_exit(a.exit, core.exits()), endpoint=ep))
     elif a.cmd == "off":
         print(show(core.set_exit("none")))
-    elif a.cmd == "routes":
+    elif a.cmd == "routes":   # no subverb: the Classic report
         r = routes.report()
         if a.json:
             print(json.dumps(r, ensure_ascii=False, indent=1))

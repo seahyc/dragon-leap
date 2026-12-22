@@ -15,10 +15,12 @@ import re
 import subprocess
 import time
 import urllib.parse
+import os
 from pathlib import Path
 
-FILE = Path.home() / "Library/Application Support/DragonLeap/routes.json"
-LOG = Path.home() / "Library/Application Support/DragonLeap/control.log"
+HOME = Path(os.path.expanduser("~"))   # Path.home() raises for a service account with no home directory
+FILE = HOME / "Library/Application Support/DragonLeap/routes.json"
+LOG = HOME / "Library/Application Support/DragonLeap/control.log"
 
 
 def load():

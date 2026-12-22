@@ -39,7 +39,8 @@ def parse_nc_list(text):
     return out
 
 
-APP_STATUS = Path.home() / "Library/Application Support/DragonLeap/app-status.json"
+HOME = Path(os.path.expanduser("~"))   # Path.home() raises for a service account with no home directory
+APP_STATUS = HOME / "Library/Application Support/DragonLeap/app-status.json"
 
 
 def app_status():
