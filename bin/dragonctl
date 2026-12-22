@@ -57,5 +57,5 @@ case "${1:-}" in
     echo "$where" ;;
   update) open -g "dragonleap://update" && echo "checking for an update; it installs when the tunnel is quiet" ;;
   mcp) PYTHONPATH="$ROOT/lib" exec python3 -m dragonleap.mcp ;;
-  *) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,/^set /{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
