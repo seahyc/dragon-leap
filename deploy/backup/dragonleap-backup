@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Encrypted, off-machine backup of DragonLeap's control-plane state, and a restore test.
+
+Run it on an always-on machine that is not the dragonplane host. Two archives:
+
+  plane  dragonplane's state directory and configuration, pulled from the plane host over SSH (kept here)
+  cp     the device control plane's state (controlplane/server.mjs) on this machine (copied to another)
+
+Both are encrypted with age to public keys you list, so no new secret has to be kept: an SSH key pair
+you already have works as a recipient and as the identity that decrypts. See README.md.
+"""
+import argparse, hashlib, io, json, os, shlex, shutil, sqlite3, subprocess, sys, tarfile, tempfile, time, urllib.request
+
+HOME = os.path.expanduser('~')
+CONF = os.path.join(HOME, '.config/dragonleap/backup.env')
+
+DEFAULTS = {
+    'PLANE_SSH': '',                                   # ssh name of the dragonplane host; empty: this machine
+    'PLANE_PATHS': '/var/lib/dragonleap/plane /etc/dragonleap',
+    'PLANE_SUDO': 'sudo -n',
+    'CP_PATHS': '~/.local/share/dragonleap-cp',        # empty: no device control plane to back up
+    'RECIPIENTS': '~/.config/dragonleap/backup.recipients',
+    'OUT': '~/.local/state/dragonleap-backup',
+    'COPY_SSH': '',                                    # ssh name that receives the cp archive
+    'COPY_DIR': '.local/state/dragonleap-backup',      # relative to the home directory there
+    'KEEP': '14',
+}
+
+# Runs where the files are (over ssh, under sudo): a consistent tar of the given paths on stdout.
+# SQLite databases are copied with the backup API, so a live write-ahead log is included.
+COLLECT = r'''
+import os, sqlite3, stat, sys, tarfile, tempfile
+out = tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz')
+for root in sys.argv[1:]:
+    root = os.path.abspath(os.path.expanduser(root))
+    if not os.path.isdir(root):
+        sys.exit('no such directory: ' + root)
+    for base, _, files in os.walk(root):
+        for name in sorted(files):
+            p = os.path.join(base, name)
+            if not stat.S_ISREG(os.lstat(p).st_mode) or name.endswith(('-wal', '-shm', '.tmp')):
+                continue
+            if name.endswith(('.sqlite', '.db')):
+                fd, copy = tempfile.mkstemp()
+                os.close(fd)
+                try:
+                    src, dst = sqlite3.connect('file:%s?mode=ro' % p, uri=True), sqlite3.connect(copy)
+                    src.backup(dst)
+                    src.close(), dst.close()
+                    out.add(copy, arcname=p.lstrip('/'))
+                finally:
+                    os.unlink(copy)
+            else:
+                out.add(p, arcname=p.lstrip('/'))
+out.close()
+'''
+
+
+def config(path):
+    c = dict(DEFAULTS)
+    if os.path.exists(path):
+        for line in open(path):
+            line = line.strip()
+            if line and not line.startswith('#') and '=' in line:
+                k, v = line.split('=', 1)
+                if k not in c:
+                    sys.exit(f'{path}: unknown setting {k}')
+                c[k] = v.strip().strip('"\'')
+    for k in ('RECIPIENTS', 'OUT'):
+        c[k] = os.path.expanduser(c[k])
+    return c
+
+
+def ssh(host, command, **kw):
+    return subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', host, command], **kw)
+
+
+def collect(host, sudo, paths):
+    if host:
+        cmd = ' '.join(shlex.split(sudo) + ['python3', '-c', shlex.quote(COLLECT)] + [shlex.quote(p) for p in paths])
+        r = ssh(host, cmd, stdout=subprocess.PIPE, check=True, timeout=300)
+    else:
+        r = subprocess.run([sys.executable, '-c', COLLECT, *paths], stdout=subprocess.PIPE, check=True, timeout=300)
+    with tarfile.open(fileobj=io.BytesIO(r.stdout), mode='r:gz') as t:
+        count = len(t.getmembers())
+    if not count:
+        sys.exit('nothing to back up in ' + ' '.join(paths))
+    return r.stdout, count
+
+
+def write(c, kind, data):
+    os.makedirs(c['OUT'], mode=0o700, exist_ok=True)
+    path = os.path.join(c['OUT'], f'{kind}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}.tar.gz.age')
+    subprocess.run(['age', '-R', c['RECIPIENTS'], '-o', path + '.part'], input=data, check=True)
+    os.chmod(path + '.part', 0o600)
+    os.replace(path + '.part', path)
+    return path
+
+
+def archives(out, kind):
+    if not os.path.isdir(out):
+        return []
+    return sorted(os.path.join(out, f) for f in os.listdir(out) if f.startswith(kind + '-') and f.endswith('.age'))
+
+
+def run(c):
+    if not os.path.exists(c['RECIPIENTS']):
+        sys.exit(f'no recipients file at {c["RECIPIENTS"]} (one age or SSH public key per line)')
+    keep = max(1, int(c['KEEP']))
+    jobs = [('plane', c['PLANE_SSH'], c['PLANE_SUDO'], c['PLANE_PATHS'].split())]
+    if c['CP_PATHS']:
+        jobs.append(('cp', '', '', c['CP_PATHS'].split()))
+    failed = False
+    for kind, host, sudo, paths in jobs:
+        try:
+            data, count = collect(host, sudo, paths)
+            path = write(c, kind, data)
+            if kind == 'cp' and c['COPY_SSH']:
+                d, name = shlex.quote(c['COPY_DIR']), shlex.quote(os.path.basename(path))
+                with open(path, 'rb') as f:
+                    ssh(c['COPY_SSH'], f'umask 077; mkdir -p {d} && cat > {d}/{name}.part && mv {d}/{name}.part {d}/{name}'
+                        f' && ls -1 {d}/cp-*.age | head -n -{keep} | xargs -r rm --', stdin=f, check=True, timeout=300)
+            for old in archives(c['OUT'], kind)[:-keep]:
+                os.unlink(old)
+            print(f'{kind}: {count} files, {os.path.getsize(path)} bytes encrypted -> {path}')
+        except (subprocess.SubprocessError, OSError, tarfile.TarError) as e:
+            failed = True
+            print(f'{kind}: FAILED: {e}', file=sys.stderr)
+    sys.exit(1 if failed else 0)
+
+
+# ------------------------------------------------------------------------------------------ restore test
+
+def decrypt(path, identity, into):
+    r = subprocess.run(['age', '-d', '-i', identity, path], stdout=subprocess.PIPE, check=True)
+    with tarfile.open(fileobj=io.BytesIO(r.stdout), mode='r:gz') as t:
+        t.extractall(into, filter='data') if hasattr(tarfile, 'data_filter') else t.extractall(into)
+
+
+def get(url, token=None):
+    req = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + token} if token else {})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.load(r)
+
+
+def devices(url, token):
+    body = get(url + '/v1/devices', token)
+    return sorted((str(d.get('id')), d.get('name'), tuple(sorted(d.get('addresses') or d.get('ips') or [])))
+                  for d in (body.get('devices') if isinstance(body, dict) else body))
+
+
+def noise_key(url):
+    return get(url + '/key?v=116')['publicKey']
+
+
+def rewrite_config(text, values):
+    """Set keys inside their TOML section ('' is the top level); enough for plane.toml."""
+    section, out, done = '', [], set()
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith('['):
+            section = s.strip('[] ')
+        key = s.split('=', 1)[0].strip() if '=' in s else None
+        if (section, key) in values:
+            line = f'{key} = {json.dumps(values[section, key])}'
+            done.add((section, key))
+        out.append(line)
+    missing = set(values) - done
+    if missing:
+        sys.exit(f'plane.toml has no setting for {sorted(missing)}')
+    return '\n'.join(out) + '\n'
+
+
+def restore_plane(c, a, tmp):
+    """Start a second dragonplane from the newest archive on loopback ports and compare it with the real one."""
+    archive = a.archive or (archives(c['OUT'], 'plane') or [None])[-1]
+    if not archive:
+        sys.exit('no plane archive yet')
+    decrypt(archive, a.identity, tmp)
+    roots = c['PLANE_PATHS'].split()
+    state = os.path.join(tmp, roots[0].lstrip('/'))
+    conf = os.path.join(tmp, roots[-1].lstrip('/'), 'plane.toml')
+    for f in ('headscale/db.sqlite', 'headscale/noise_private.key', 'state.json'):
+        if not os.path.isfile(os.path.join(state, f)):
+            sys.exit(f'restore test: the archive has no {f}')
+    db = sqlite3.connect(os.path.join(state, 'headscale/db.sqlite'))
+    if db.execute('pragma integrity_check').fetchone()[0] != 'ok':
+        sys.exit('restore test: the database is damaged')
+    db.close()
+    url = f'http://127.0.0.1:{a.port}'
+    sha = hashlib.sha256(open(a.headscale, 'rb').read()).hexdigest()
+    test_conf = os.path.join(tmp, 'plane.test.toml')
+    with open(test_conf, 'w') as f:
+        f.write(rewrite_config(open(conf).read(), {
+            ('', 'state_dir'): state,
+            ('server', 'public_url'): url,
+            ('server', 'listen'): f'127.0.0.1:{a.port}',
+            ('headscale', 'binary'): os.path.abspath(a.headscale),
+            ('headscale', 'sha256'): sha,
+            ('headscale', 'listen'): f'127.0.0.1:{a.port + 1}',
+            ('headscale', 'grpc_listen'): f'127.0.0.1:{a.port + 2}',
+            ('derp', 'stun_listen'): f'127.0.0.1:{a.port + 3}',
+        }))
+    token = subprocess.run([a.dragonplane, 'token', 'create', '--config', test_conf, '--name', 'restore-test',
+                            '--preset', 'admin'], stdout=subprocess.PIPE, text=True, check=True).stdout.split()[-1]
+    log = open(os.path.join(tmp, 'plane.log'), 'w+')
+    p = subprocess.Popen([a.dragonplane, 'serve', '--config', test_conf], stdout=log, stderr=log)
+    restored = None
+    try:
+        for _ in range(60):
+            try:
+                restored_key, restored = noise_key(url), devices(url, token)
+                break
+            except (OSError, KeyError, ValueError):
+                if p.poll() is not None:
+                    break
+                time.sleep(0.5)
+    finally:
+        p.terminate()
+        p.wait(timeout=20)
+    if restored is None:
+        log.seek(0)
+        sys.exit('restore test: the restored plane did not come up\n' + log.read()[-2000:])
+    print(f'plane: restored from {os.path.basename(archive)}: {len(restored)} devices: {", ".join(d[1] for d in restored)}')
+    if a.live_url:
+        live = devices(a.live_url, open(os.path.expanduser(a.token_file)).read().strip())
+        if live != restored:
+            sys.exit(f'restore test: devices differ\n  live:     {live}\n  restored: {restored}')
+        if noise_key(a.live_url) != restored_key:
+            sys.exit('restore test: the server key differs, so devices would not trust this restore')
+        print(f'plane: same {len(live)} devices, addresses and server key as {a.live_url}')
+
+
+def restore_cp(c, a, tmp):
+    archive = (archives(c['OUT'], 'cp') or [None])[-1]
+    if not (c['CP_PATHS'] and archive):
+        return
+    decrypt(archive, a.identity, tmp)
+    state = os.path.join(tmp, os.path.expanduser(c['CP_PATHS'].split()[0]).lstrip('/'), 'state.json')
+    s = json.load(open(state))
+    if not s.get('devices'):
+        sys.exit('restore test: the cp state holds no devices')
+    print(f'cp: restored from {os.path.basename(archive)}: {len(s["devices"])} device(s): '
+          + ', '.join(d['name'] for d in s['devices'].values()))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--config', default=CONF)
+    sub = p.add_subparsers(dest='verb', required=True)
+    sub.add_parser('run', help='back up now')
+    t = sub.add_parser('restore-test', help='decrypt the newest archives and start a throwaway plane from them')
+    t.add_argument('--identity', default=os.path.join(HOME, '.ssh/id_ed25519'))
+    t.add_argument('--dragonplane', default=shutil.which('dragonplane'), help='a dragonplane binary for this machine')
+    t.add_argument('--headscale', default='/usr/local/lib/dragonleap/headscale', help='the pinned headscale for this machine')
+    t.add_argument('--archive', help='a particular plane archive')
+    t.add_argument('--port', type=int, default=18450, help='first of four free loopback ports')
+    t.add_argument('--live-url', help='also compare with the real plane at this address')
+    t.add_argument('--token-file', default='~/.config/dragonleap/plane.token')
+    a = p.parse_args()
+    c = config(a.config)
+    if a.verb == 'run':
+        run(c)
+    if not a.dragonplane or not os.path.isfile(a.headscale):
+        sys.exit('restore test needs --dragonplane and --headscale (tailnet/scripts/fetch-engine.sh, make build)')
+    tmp = tempfile.mkdtemp(prefix='dl-restore-')
+    try:
+        restore_plane(c, a, tmp)
+        restore_cp(c, a, tmp)
+        print('restore test passed')
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    main()
