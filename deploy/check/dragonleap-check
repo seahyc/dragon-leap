@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Is my network fine? Run the checks in check.toml and say so.
+
+  dragonleap-check [--json]          read only: check now and print. Exit 0 fine, 1 broken, 2 degraded.
+  dragonleap-check --timer           what the timer runs: also repair, and message the owner when repair failed.
+  dragonleap-check --timer --dry-run print the repair and the message instead of doing them.
+
+A broken check is repaired at most twice, by the command you give it, and then reported once. Nothing is
+sent when it recovers. `warn` checks (a spare path) never send a message. See README.md.
+"""
+import argparse, concurrent.futures, fcntl, io, json, os, subprocess, sys, tarfile, time, urllib.error, urllib.request
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    import tomli as tomllib
+
+OK, FAIL, WARN, SKIP = 'ok', 'fail', 'warn', 'skip'
+MAX_REPAIRS, RECOVERED_AFTER, SKIPPED = 2, 3, 75
+
+
+def expand(p):
+    return os.path.expanduser(p)
+
+
+def sh(command, timeout):
+    """(exit code, first line of output). A command that overruns counts as failed."""
+    try:
+        r = subprocess.run(['sh', '-c', command], capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return 124, f'no answer in {timeout} s'
+    lines = (r.stdout + r.stderr).decode('utf-8', 'replace').strip().splitlines()
+    return r.returncode, lines[0][:160] if lines else ''
+
+
+def fetch(url, timeout, token_file=None):
+    headers = {'Authorization': 'Bearer ' + open(expand(token_file)).read().strip()} if token_file else {}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, b''
+
+
+class Coordinator:
+    """The device list, fetched once per run: who is online."""
+
+    def __init__(self, conf):
+        self.conf, self.cache = conf, None
+
+    def online(self, device):
+        """True or False, or None when the list cannot be read."""
+        if self.cache is None:
+            self.cache = {}
+            for _ in range(2):
+                try:
+                    status, body = fetch(self.conf['url'] + '/v1/devices', 30, self.conf['token_file'])
+                    if status == 200:
+                        d = json.loads(body)
+                        self.cache = {x['name']: bool(x.get('online')) for x in d.get('devices', d)}
+                        break
+                except (OSError, ValueError, KeyError):
+                    pass
+        return self.cache.get(device) if self.cache else None
+
+
+def last_trigger(timer):
+    """When a user timer last fired, in Unix seconds; 0 if it has not."""
+    r = subprocess.run(['systemctl', '--user', 'list-timers', timer, '--all', '--output=json'], capture_output=True, text=True)
+    rows = json.loads(r.stdout or '[]')
+    return (rows[0].get('last') or 0) / 1e6 if rows else 0
+
+
+def backup(c):
+    out, age_max = expand(c.get('out', '~/.local/state/dragonleap-backup')), c.get('max_age_hours', 30)
+    found = []
+    for kind in c.get('kinds', ['plane', 'cp']):
+        files = sorted(f for f in os.listdir(out) if f.startswith(kind + '-') and f.endswith('.age')) if os.path.isdir(out) else []
+        if not files:
+            return FAIL, f'no {kind} backup'
+        path = os.path.join(out, files[-1])
+        written = os.path.getmtime(path)
+        hours = (time.time() - written) / 3600
+        if hours > age_max:
+            return FAIL, f'{kind} backup is {hours:.0f} h old'
+        r = subprocess.run(['age', '-d', '-i', expand(c.get('identity', '~/.ssh/id_ed25519')), path],
+                           capture_output=True, timeout=60)
+        try:
+            with tarfile.open(fileobj=io.BytesIO(r.stdout), mode='r:gz') as t:
+                assert r.returncode == 0 and t.getmembers()
+        except (AssertionError, tarfile.TarError, EOFError, OSError):
+            return FAIL, f'{kind} backup does not decrypt'
+        found.append((kind, hours, written))
+    detail = ', '.join(f'{k} {h:.1f} h old' for k, h, _ in found) + ', decrypts'
+    timer = c.get('timer')
+    if timer:
+        service = subprocess.run(['systemctl', '--user', 'is-failed', timer.replace('.timer', '.service')],
+                                 capture_output=True, text=True).stdout.strip()
+        if service == 'failed':
+            return FAIL, 'the last backup run failed'
+        ran = last_trigger(timer)
+        if not ran:
+            detail += '; no scheduled run yet'
+        elif time.time() - ran > 900 and any(w < ran - 60 for _, _, w in found):
+            return FAIL, 'the last scheduled run wrote no new archive'
+        else:
+            detail += time.strftime('; last scheduled run %d %b %H:%M', time.localtime(ran))
+    return OK, detail
+
+
+def probe(c, co):
+    timeout = c.get('timeout', 30)
+    if c.get('unless') and sh(c['unless'], timeout)[0] == 0:
+        return SKIP, 'covered elsewhere'
+    if c.get('when_online'):
+        state = co.online(c['when_online'])
+        if not state:
+            return SKIP, f'{c["when_online"]} is ' + ('away' if state is False else 'unknown')
+    kind = c.get('type', 'command')
+    if kind == 'node':
+        state = co.online(c['device'])
+        if state:
+            return OK, 'online'
+        if state is False and c.get('away_is_normal'):
+            return SKIP, 'away'
+        return FAIL, 'offline' if state is False else 'coordinator gave no device list'
+    if kind == 'http':
+        try:
+            status, _ = fetch(c['url'], timeout)
+        except OSError as e:
+            return FAIL, f'no answer ({getattr(e, "reason", e)})'[:160]
+        good = status == c['status'] if 'status' in c else status < 500
+        return (OK if good else FAIL), f'HTTP {status}'
+    if kind == 'backup':
+        return backup(c)
+    code, line = sh(c['run'], timeout)
+    return (OK, line) if code == 0 else (SKIP, line) if code == SKIPPED else (FAIL, line or f'exit {code}')
+
+
+def run_checks(conf):
+    co = Coordinator(conf.get('coordinator', {}))
+    if conf.get('coordinator'):
+        co.online('')  # fetch once, before the threads
+
+    def one(c):
+        try:
+            status, detail = probe(c, co)
+            if status == FAIL:  # a loaded machine answers late: ask once more before saying it is broken
+                status, detail = probe(c, co)
+        except Exception as e:  # a broken check is a failed check, not a crashed watcher
+            status, detail = FAIL, f'check error: {e}'[:160]
+        if status == FAIL and c.get('severity') == 'warn':
+            status = WARN
+        return {'name': c['name'], 'status': status, 'detail': detail}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        rows = list(pool.map(one, conf['check']))
+    by_name = {r['name']: r for r in rows}
+    for c, r in zip(conf['check'], rows):  # one root cause, one report
+        blocked = [n for n in c.get('needs', []) if by_name.get(n, {}).get('status') in (FAIL, SKIP)]
+        if blocked and r['status'] in (FAIL, WARN):
+            r['status'], r['detail'] = SKIP, f'blocked by {blocked[0]}'
+    return rows
+
+
+def peer_rows(conf, rows=()):
+    """The other watcher's last results, and whether that watcher is still running."""
+    p = conf.get('peer')
+    if not p:
+        return []
+    blocked = [r['name'] for r in rows if r['name'] in p.get('needs', []) and r['status'] in (FAIL, SKIP)]
+    if blocked:
+        return [{'name': p['name'] + '/watcher', 'status': SKIP, 'detail': f'blocked by {blocked[0]}', 'peer': False}]
+    name = p['name']
+    try:
+        r = subprocess.run(['sh', '-c', p['run']], capture_output=True, timeout=p.get('timeout', 45), stdin=subprocess.DEVNULL)
+        data = json.loads(r.stdout)
+        minutes = (time.time() - data['at']) / 60
+    except (subprocess.TimeoutExpired, ValueError, KeyError):
+        return [{'name': f'{name}/watcher', 'status': FAIL, 'detail': 'no result from the other watcher', 'peer': False}]
+    watcher = {'name': f'{name}/watcher', 'status': OK, 'detail': f'ran {minutes:.0f} min ago', 'peer': False}
+    if minutes > p.get('max_age_minutes', 35):
+        return [{**watcher, 'status': FAIL, 'detail': f'last ran {minutes:.0f} min ago'}]
+    return [watcher] + [{**x, 'name': f'{name}/{x["name"]}', 'peer': True} for x in data['checks'] if not x.get('peer')]
+
+
+def act(conf, rows, state, dry_run):
+    """Repair and report. Returns what was done, for the log."""
+    checks = {c['name']: c for c in conf['check']}
+    if conf.get('peer'):
+        checks[conf['peer']['name'] + '/watcher'] = {**conf['peer'], 'run': None, 'repair': None}
+    status = {r['name']: r['status'] for r in rows}
+    due, done = [], []
+    for r in rows:
+        if r.get('peer'):
+            continue  # its own host repairs and reports it
+        c, name = checks[r['name']], r['name']
+        s = state.get(name, {'fails': 0, 'repairs': 0, 'oks': 0, 'notified': False})
+        if r['status'] == OK:
+            s['fails'], s['oks'] = 0, s['oks'] + 1
+            if s['oks'] >= RECOVERED_AFTER:
+                state.pop(name, None)
+                continue
+        elif r['status'] == FAIL:
+            s['fails'], s['oks'] = s['fails'] + 1, 0
+            repair = c.get('repair')
+            if repair and s['fails'] >= 2 and s['repairs'] < MAX_REPAIRS:
+                s['repairs'] += 1
+                done.append(f'repair {s["repairs"]} of {name}: {repair}')
+                if not dry_run:
+                    code, line = sh(repair, 180)
+                    if code:
+                        done.append(f'repair of {name} failed: {line}')
+            elif (s['fails'] >= c.get('notify_after', 4 if repair else 3) and not s['notified']
+                  and status.get(c.get('covered_by')) != FAIL):
+                due.append((name, r['detail'], s))
+        else:
+            s['fails'] = 0
+        if name in state or r['status'] != SKIP:
+            state[name] = s
+    if due:
+        lines = [f'- {n}: {d}' + (' (restarted twice, no change)' if s['repairs'] else '') for n, d, s in due]
+        message = 'DragonNet needs you:\n' + '\n'.join(lines) + '\nDetails: run dragonleap-check'
+        if dry_run:
+            done.append('would send:\n' + message)
+            sent = True
+        else:
+            sent = send(conf.get('notify', []), message, done)
+        for _, _, s in due:
+            s['notified'] = sent  # unsent is tried again next run
+    return done
+
+
+def send(commands, message, done):
+    """Try each notify command until one works; the message is its last argument."""
+    for command in commands:
+        try:
+            r = subprocess.run([*[expand(a) for a in command], message], capture_output=True, timeout=60)
+            if r.returncode == 0:
+                done.append(f'sent with {command[0]}')
+                return True
+            done.append(f'{command[0]} failed: exit {r.returncode}')
+        except (OSError, subprocess.TimeoutExpired) as e:
+            done.append(f'{command[0]} failed: {e}')
+    return False
+
+
+def save(path, data):
+    with open(path + '.tmp', 'w') as f:
+        json.dump(data, f)
+    os.replace(path + '.tmp', path)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--config', default='~/.config/dragonleap/check.toml')
+    p.add_argument('--json', action='store_true')
+    p.add_argument('--timer', action='store_true', help='repair and notify')
+    p.add_argument('--dry-run', action='store_true', help='with --timer: say what would be done')
+    a = p.parse_args()
+    with open(expand(a.config), 'rb') as f:
+        conf = tomllib.load(f)
+    home = expand(conf.get('state_dir', '~/.local/state/dragonleap-check'))
+    os.makedirs(home, mode=0o700, exist_ok=True)
+    lock = open(os.path.join(home, 'lock'), 'w')
+    if a.timer:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    rows = run_checks(conf)
+    rows += peer_rows(conf, rows)
+    done = []
+    if a.timer:
+        path = os.path.join(home, 'state.json')
+        state = json.load(open(path)) if os.path.exists(path) else {}
+        done = act(conf, rows, state, a.dry_run)
+        if not a.dry_run:
+            save(path, state)
+            save(os.path.join(home, 'last.json'), {'at': time.time(), 'checks': rows})
+            if conf.get('heartbeat'):
+                sh(conf['heartbeat'], 45)  # lets the other watcher notice that this one stopped
+    code = 1 if any(r['status'] == FAIL for r in rows) else 2 if any(r['status'] == WARN for r in rows) else 0
+    verdict = {0: 'fine', 1: 'broken', 2: 'degraded'}[code]
+    if a.json:
+        print(json.dumps({'verdict': verdict, 'checks': rows, 'actions': done}))
+    else:
+        skipped = sum(r['status'] == SKIP for r in rows)
+        print(f'network {verdict}: {sum(r["status"] == OK for r in rows)} ok, {skipped} skipped, {len(rows)} checks')
+        for r in rows:
+            if r['status'] != OK:
+                print(f'  {r["status"]:4} {r["name"]}: {r["detail"]}')
+        for line in done:
+            print(line)
+    sys.exit(0 if a.timer else code)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the Dragon Leap network every ten minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

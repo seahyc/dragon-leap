@@ -1,0 +1,7 @@
+[Unit]
+Description=Dragon Leap network check (repairs, and reports what it cannot)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dragonleap-check --timer
+TimeoutStartSec=600
