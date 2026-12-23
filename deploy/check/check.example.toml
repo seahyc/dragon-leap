@@ -1,0 +1,43 @@
+# Machine A, an always-on box that is not the coordinator host. Machine B (the coordinator host) has its own
+# file with the checks that are local to it. Each machine reports only its own checks.
+
+# Commands tried in order to reach you; the message is appended as the last argument.
+notify = [["ssh", "notify-host"], ["my-chat-cli", "send", "--to", "me", "--text"]]
+
+[coordinator]
+url = "https://plane.example.com"
+token_file = "~/.config/dragonleap/plane.token"   # devices:read is enough
+
+# Show machine B's last results here, and fail if its watcher has stopped.
+[peer]
+name = "server"
+run = "ssh server 'cat ~/.local/state/dragonleap-check/last.json'"
+
+[[check]]
+name = "server reachable"
+run = "ssh -o BatchMode=yes server true"
+
+[[check]]
+name = "this node"
+type = "node"
+device = "box"
+needs = ["server reachable"]
+repair = "sudo -n systemctl restart dragond"
+
+[[check]]
+name = "laptop"
+type = "node"
+device = "laptop"
+away_is_normal = true              # asleep or elsewhere is not a fault
+
+[[check]]
+name = "spare path to the laptop"
+when_online = "laptop"             # skipped while it is away
+severity = "warn"                  # shown, never messaged
+run = "sleep 5 | ssh -W 127.0.0.1:2222 relay | head -c4 | grep SSH"
+
+[[check]]
+name = "backup"
+type = "backup"
+timer = "dragonleap-backup.timer"
+repair = "systemctl --user start dragonleap-backup.service"
