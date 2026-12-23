@@ -35,7 +35,7 @@ Notes
   `derper` there is the relay-fleet work (G5), not done yet.
 - Every account can reach its own devices and nothing else until a policy says so. Agents use an
   `agent-propose` token; a person approves with `dragonctl approve <id> --acl --reason ...`.
-- Back up `/var/lib/dragonleap/plane` (Headscale's database, keys, tokens, audit log).
+- Back up `/var/lib/dragonleap/plane` (Headscale's database, keys, tokens, audit log): [deploy/backup](../backup/README.md).
 - Use the CLI `token create` only for the first token; later tokens go through the API.
 
 Files here: `plane.toml.example`, `dragonplane.service`, `install.sh`.
