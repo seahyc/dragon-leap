@@ -80,3 +80,17 @@ Either bind the service to the tailnet address too, or relay it with no proxy in
     dragonctl forward --direct --allow-nonloopback 100.80.0.4:8850 127.0.0.1:8850
 
 The access policy still decides which devices may reach it.
+
+## SSH between your machines
+
+On a host in `tun` mode the names resolve, so `HostName <device>.<base_domain>` in `~/.ssh/config` is
+enough. A host in `userspace` mode (beside Tailscale) goes through `dragond`'s SOCKS5 proxy, and keeps
+its other paths as fallbacks:
+
+```
+Host laptop
+    ProxyCommand sh -c 'S=127.0.0.1:1056; if timeout 5 nc -X 5 -x $S -z laptop.dragon.internal 22 2>/dev/null; then exec nc -X 5 -x $S laptop.dragon.internal 22; fi; exec nc %h %p'
+```
+
+A jump host in `userspace` mode cannot resolve those names, so a `ProxyJump` through one needs an
+address it can reach. Set `HostKeyAlias` to the name already in `known_hosts` when you change `HostName`.
