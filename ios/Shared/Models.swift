@@ -53,7 +53,7 @@ enum WgText {
 
 /// What the phone reports. Free-form on the wire (the control plane stores it as is).
 struct Status: Codable {
-    var state: String               // "up", "connecting", "parked"
+    var state: String               // "up", "idle" (ready, nothing to send), "connecting", "parked"
     var engaged: Bool
     var mode: String
     var exit: String?

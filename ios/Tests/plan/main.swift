@@ -44,6 +44,19 @@ check(Power.pollWait(s, net: .cellular) > 120 && Power.pollWait(s, net: .cellula
 check(Power.keepalive(s, net: .cellular) == 0 && Power.keepalive(s, net: .wifi) == 25, "saver: no keepalive on cellular, 25 s on Wi-Fi")
 s.power = "baseline"
 check(Power.pollWait(s, net: .cellular) == 25 && Power.keepalive(s, net: .cellular) == 25, "baseline is the old behaviour")
+// an unused tunnel is idle, not connecting; one that sends and hears nothing is connecting
+var w = LinkWatch()
+check(w.state(handshakeAge: nil, rx: 0, tx: 0) == "idle", "no traffic since the start is idle")
+check(w.state(handshakeAge: nil, rx: 0, tx: 148) == "connecting", "a first handshake without an answer is connecting")
+check(w.state(handshakeAge: 3, rx: 92, tx: 180) == "up", "answered")
+check(w.state(handshakeAge: 199, rx: 5000, tx: 3000) == "up", "a fresh handshake is up")
+check(w.state(handshakeAge: 200, rx: 5000, tx: 3032) == "idle", "an old handshake with nothing but the last keepalive sent is idle")
+check(w.state(handshakeAge: 900, rx: 5000, tx: 3032) == "idle", "and stays idle")
+check(w.state(handshakeAge: 905, rx: 5000, tx: 3180) == "connecting", "a new handshake without an answer is connecting")
+check(w.state(handshakeAge: 906, rx: 5000, tx: 3180) == "connecting", "however often it is asked")
+check(w.state(handshakeAge: 2, rx: 5092, tx: 3212) == "up", "and up once answered")
+check(w.state(handshakeAge: nil, rx: 0, tx: 0) == "idle", "a restarted session starts again")
+check(w.state(handshakeAge: nil, rx: 0, tx: 296) == "connecting", "and is judged on its own bytes")
 // settings saved by an older build keep their values and pick up the new defaults
 let old = Data(#"{"enabled":true,"mode":"full","cellular":false,"wifi":true,"hold":false}"#.utf8)
 if let o = try? JSONDecoder().decode(Settings.self, from: old) {
