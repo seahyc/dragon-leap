@@ -27,3 +27,21 @@ enum Power {
     /// Seconds to gather status changes into one send.
     static let coalesce: Double = 2
 }
+
+/// Tells a tunnel nobody is using from one that cannot get through. WireGuard shakes hands only when it has
+/// something to send, so without keepalives an old or missing handshake is normal: that is "idle". It is
+/// "connecting" only when the phone has sent something and heard nothing back.
+struct LinkWatch {
+    static let fresh = 200                // a handshake is renewed after 2 minutes of use and dead after 3
+    static let handshakeSize = 148        // bytes; a healthy tunnel's last word is a 32-byte keepalive
+    private var rx = 0, tx = 0, txAnswered = 0
+
+    /// `handshakeAge`: seconds, nil when there has been none. `rx`, `tx`: WireGuard's byte counters.
+    mutating func state(handshakeAge: Int?, rx newRx: Int, tx newTx: Int) -> String {
+        if newRx < rx || newTx < tx { self = LinkWatch() }      // a new session counts from zero
+        if newRx > rx { txAnswered = newTx }
+        rx = newRx; tx = newTx
+        if let age = handshakeAge, age < Self.fresh { return "up" }
+        return tx - txAnswered >= Self.handshakeSize ? "connecting" : "idle"
+    }
+}

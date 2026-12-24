@@ -30,7 +30,7 @@ A phone's cellular radio stays in a high-power state for several seconds after e
 | `baseline` (the first build) | 25 s | 25 s | 25 s |
 | `saver` (default) | 290 s | none | 25 s |
 
-Commands arrive at once in both: the held poll is answered as soon as a command is queued. With `saver` on cellular, home cannot start a connection to the phone while it sends nothing; the phone's own traffic still opens the way.
+Commands arrive at once in both: the held poll is answered as soon as a command is queued. With `saver` on cellular, home cannot start a connection to the phone while it sends nothing; the phone's own traffic still opens the way. The status then says `idle`: the tunnel is ready and nothing is using it. `connecting` means the phone has sent something and has had no answer.
 
 **Telemetry.** With each check-in the phone reports counters: battery level and charging state, low power mode, thermal state, seconds per network type with the tunnel carrying or parked, check-ins (and how many were answered early or cut short to send changed status), failures, control channel bytes, tunnel bytes, and the CPU time of the extension and the app. No network names, addresses or places. The control plane keeps the last 2,000 samples per device. `dragonctl --device iphone battery [--hours H]` splits them into stretches of the same power setting, network and tunnel state and shows each stretch's cost per hour. Turn it off with `dragonctl --device iphone telemetry off` (or in the app).
 

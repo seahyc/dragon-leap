@@ -33,6 +33,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var replanItem: DispatchWorkItem?
     private var meter = Meter()          // touched on `queue` only
     private var pokeItem: DispatchWorkItem?
+    private var link = LinkWatch()       // touched on `queue` only
 
     // MARK: lifecycle
 
@@ -150,7 +151,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         switch new {
         case .park:
             let stop: (@escaping () -> Void) -> Void = { next in
-                if self.running { self.adapter.stop { _ in self.queue.async { self.running = false; self.parkedSettingsApplied = false; self.meter.tunnelStopped(); next() } } } else { next() }
+                if self.running { self.adapter.stop { _ in self.queue.async { self.running = false; self.parkedSettingsApplied = false; self.meter.tunnelStopped(); self.link = LinkWatch(); next() } } } else { next() }
             }
             stop {
                 guard !self.parkedSettingsApplied else { return done() }
@@ -210,7 +211,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             var routes: [String] = [], state = "parked", reason: String?
             switch plan {
             case .park(let r): reason = r
-            case .tunnel(_, let rs): routes = rs; state = (hs.map { $0 < 200 } ?? false) ? "up" : "connecting"
+            case .tunnel(_, let rs): routes = rs; state = running ? link.state(handshakeAge: hs, rx: rx ?? 0, tx: tx ?? 0) : "connecting"
             }
             let exit = settings.exit ?? profile?.exit
             return Status(state: state, engaged: !plan.isParked, mode: settings.mode, exit: exit, network: net.rawValue, parkReason: reason, routes: routes,
