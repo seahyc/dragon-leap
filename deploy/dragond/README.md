@@ -21,6 +21,13 @@ You reach the tailnet through a local SOCKS5 proxy (`127.0.0.1:1056` by default)
 works as usual. Setting `engine.mode = "tun"` explicitly on such a host is refused rather than
 stacked. Without another Tailscale, `auto` uses a TUN device when it has root.
 
+A Tailscale that itself runs with `--tun=userspace-networking` owns no interface, routes or DNS, so it does not
+count: `dragond` takes the TUN device and Tailscale keeps serving Funnel and its own SOCKS5 proxy beside it. To
+move a Linux host over, set `FLAGS="--tun=userspace-networking --socks5-server=127.0.0.1:1055"` in
+`/etc/default/tailscaled`. Also clear its clean-up step (`ExecStopPost=` in a `tailscaled.service` drop-in),
+because `tailscaled --cleanup` deletes the routing rules and firewall chains both engines use. Stop Tailscale
+before the change so it removes its own, then start it, then restart `dragond`.
+
 Run under `sudo`, `dragonctl up` refuses a key file owned by another user (so a root run cannot be tricked into
 reading someone else's file); pipe the key instead: `cat key | sudo dragonctl up --server URL --key-stdin`.
 

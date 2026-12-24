@@ -189,6 +189,23 @@ func TestDetectForeignTailscale(t *testing.T) {
 	if len(ev) != 0 {
 		t.Errorf("own engine flagged: %v", ev)
 	}
+	// A Tailscale in userspace mode has no interface or routes to collide with; anything else counts.
+	for cmd, want := range map[string]int{
+		"/usr/sbin/tailscaled\x00--port=41641\x00--tun=userspace-networking\x00": 0,
+		"/usr/sbin/tailscaled\x00--tun\x00userspace-networking":                  0,
+		"/usr/sbin/tailscaled\x00--tun=tailscale0,userspace-networking":          1,
+		"/usr/sbin/tailscaled\x00--tun=userspace-networking\x00--tun=tailscale0": 1,
+		"/usr/sbin/tailscaled\x00--state=/x/userspace-networking":                1,
+		"/usr/sbin/tailscaled\x00--tun":                                          1,
+	} {
+		if ev := DetectForeign(fakeRoot(t, []string{"lo"}, map[string]string{"5": cmd}), "/x/ts.sock"); len(ev) != want {
+			t.Errorf("%q: %v, want %d", cmd, ev, want)
+		}
+	}
+	// Its leftover interface still counts.
+	if ev := DetectForeign(fakeRoot(t, []string{"tailscale0"}, map[string]string{"5": "tailscaled\x00--tun=userspace-networking"}), "/x/ts.sock"); len(ev) != 1 {
+		t.Errorf("leftover interface: %v", ev)
+	}
 }
 
 func TestResolveMode(t *testing.T) {
