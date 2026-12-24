@@ -59,11 +59,11 @@ Commands arrive at once in both: the held poll is answered as soon as a command 
 4. Set the profile (`admin profile iphone profile.json`) and give the phone **its own peer** on the router's WireGuard server, with the public key the app shows and the next free tunnel address. Do not reuse another app's peer: its private key lives only inside that app, and a separate peer lets the old app stay as a fallback.
 5. **Take over from the WireGuard app** starts the tunnel and turns on connect-on-demand. Never run two tunnels at once: iOS runs one VPN at a time, so starting Dragon Leap stops the other app's tunnel. Leave that tunnel off and keep its configuration as a fallback; Dragon Leap never deletes it.
 
-## Known dependency: Tailscale Funnel
+## The public address
 
-The phone reaches the control plane over the public internet, with no Tailscale on the phone or the Mac. For now the machine running the control plane publishes it through **Tailscale Funnel** on a path of an existing Funnel port. That means the control plane's reachability depends on that machine's Tailscale node and Tailscale's relay service, even though no client needs Tailscale. Careful with `tailscale funnel --set-path`: without `--https=<port>` it uses port 443 and can switch a tailnet-only service on that port to public.
+The phone is not a tailnet device: it reaches the control plane over the public internet with HTTPS. Any reverse proxy with a certificate works. If you already run the coordination server behind one, add a path such as `/dl` there and forward it over the tailnet to the machine running the control plane, letting through only that port. The service accepts the path with or without the `/dl` prefix. Never forward the admin port.
 
-**Planned replacement: Cloudflare Tunnel** (`cloudflared` on the same machine, a hostname on the owner's own domain). The phone's control plane address is configuration, so the swap needs no app change. It was not used first because creating a tunnel and its DNS record needs an owner approval for each change.
+The address is configuration, so moving it needs no app change. Open the enrol link with the new address: the phone keeps its profile, because profiles belong to the device name. The tunnel can hold its last request for up to five minutes, so keep the old address up until `admin devices` shows a fresh check-in and no connection is left on the old one.
 
 ## Not done yet
 

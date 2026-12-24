@@ -32,7 +32,7 @@ node server.mjs admin devices
 node server.mjs admin audit
 ```
 
-`dragonleap-cp.service` is a systemd user unit. The public listener has to be reachable from the internet over HTTPS: put it behind a Cloudflare Tunnel, or Tailscale Funnel on a path (`tailscale funnel --bg --set-path /dl http://127.0.0.1:8830`; the service accepts the path with or without the `/dl` prefix). Never expose the admin port. Funnel is a known dependency for now; a Cloudflare Tunnel is the planned replacement (see `docs/IPHONE.md`). Pass `--https=<port>` explicitly: the default port can turn a tailnet-only service public.
+`dragonleap-cp.service` is a systemd user unit. The public listener has to be reachable from the internet over HTTPS: put it behind a reverse proxy, on its own hostname or on a path (the service accepts the path with or without the `/dl` prefix). Never expose the admin port. See "The public address" in `docs/IPHONE.md`.
 
 ## Wire format
 
