@@ -42,10 +42,31 @@ func DetectForeign(root, ownSocket string) []string {
 			if ownSocket != "" && strings.Contains(string(cmd), ownSocket) {
 				continue // our own engine
 			}
+			if userspaceEngine(string(cmd)) {
+				continue // owns no interface, routes, rules or DNS, so it cannot collide with a TUN engine
+			}
 			ev = append(ev, "tailscaled process "+e.Name())
 		}
 	}
 	return ev
+}
+
+// userspaceEngine reports whether a tailscaled command line (NUL-separated argv) asks for
+// userspace networking only. "--tun=a,b" is a fallback list, which may still open a device.
+func userspaceEngine(cmdline string) bool {
+	argv := strings.Split(strings.TrimRight(cmdline, "\x00"), "\x00")
+	userspace := false
+	for i, a := range argv {
+		name, val, hasVal := strings.Cut(a, "=")
+		if name != "--tun" && name != "-tun" {
+			continue
+		}
+		if !hasVal && i+1 < len(argv) {
+			val = argv[i+1]
+		}
+		userspace = val == "userspace-networking" // the last one wins, as in tailscaled
+	}
+	return userspace
 }
 
 // ResolveMode picks tun or userspace. An explicit "tun" with a foreign overlay present is
