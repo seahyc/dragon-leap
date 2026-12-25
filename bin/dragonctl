@@ -39,7 +39,7 @@
 #   dragonctl forward 127.0.0.1:PORT host:port [--socks ...]   local port forward into the tailnet (a service; for tools without SOCKS5)
 #   dragonctl mcp               MCP server on stdio (status, doctor, on, road, roads, layer, layers, relay_add, warp, off, routes, tailnet_*, devices, acl_get, derp_map, *_propose)
 set -euo pipefail
-export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin  # the last is NixOS
 # This copy may live inside the signed app (it updates with it): never write .pyc files there.
 export PYTHONDONTWRITEBYTECODE=1
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
