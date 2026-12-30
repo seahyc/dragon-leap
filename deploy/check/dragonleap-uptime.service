@@ -1,0 +1,7 @@
+[Unit]
+Description=Is each home machine reachable (message after 5 minutes down, and on return)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dragonleap-uptime run
+TimeoutStartSec=240

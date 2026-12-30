@@ -30,3 +30,16 @@ $EDITOR ~/.config/dragonleap/check.toml     # start from check.example.toml
 dragonleap-check --timer --dry-run          # after install.sh: what would it do now?
 sh install.sh
 ```
+
+## One-minute machine uptime (`dragonleap-uptime`)
+
+Runs on the coordinator host, which is outside the home. It messages once when `home-pi`, `hpelite` or
+`thinkpad` has been offline for 5 minutes and once when it is back, through `check.toml`'s `notify`.
+`dragonleap-check` on a second machine is what notices the coordinator host itself going down.
+
+```sh
+install -m 0755 dragonleap-uptime ~/.local/bin/
+install -m 0644 -t ~/.config/systemd/user dragonleap-uptime.service dragonleap-uptime.timer
+systemctl --user daemon-reload && systemctl --user enable --now dragonleap-uptime.timer
+dragonleap-uptime quiet thinkpad 2026-12-31T09:55+08:00 2026-12-31T10:20+08:00   # planned restart
+```
