@@ -8,6 +8,10 @@ notify = [["ssh", "notify-host"], ["my-chat-cli", "send", "--to", "me", "--text"
 url = "https://plane.example.com"
 token_file = "~/.config/dragonleap/plane.token"   # devices:read is enough
 
+# The machines dragonleap-uptime watches (coordinator host only).
+[uptime]
+devices = ["box", "laptop"]
+
 # Show machine B's last results here, and fail if its watcher has stopped.
 [peer]
 name = "server"

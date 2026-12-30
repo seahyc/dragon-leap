@@ -498,7 +498,7 @@ def test_acl_verbs_and_propose_before_change():
         assert "dragonctl approve --acl 9" in out
         assert env.run("acl", "propose", pf)[0] == 2                              # --why is required
         assert env.run("acl", "apply", pf)[0] == 2                                # --reason is required
-        assert env.run("acl", "apply", pf, "--reason", "approved by YC")[0] == 0 and env.p.log[-1][0] == "PUT" and env.p.log[-1][2]["reason"] == "approved by YC"
+        assert env.run("acl", "apply", pf, "--reason", "approved by the owner")[0] == 0 and env.p.log[-1][0] == "PUT" and env.p.log[-1][2]["reason"] == "approved by the owner"
         wrapped = write(os.path.join(env.dir, "wrapped.json"), json.dumps({"policy": POLICY, "rendered": {}}), 0o644)
         env.run("acl", "validate", wrapped)
         assert env.p.log[-1][2] == {"policy": POLICY}                            # `acl show --json` output is accepted

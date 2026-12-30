@@ -84,7 +84,7 @@ the explicit opt-out), and the target is fixed: it is not an open proxy. Check t
 not on `127.0.0.1`, so a service bound to loopback stops answering (userspace mode handed such connections to loopback).
 Either bind the service to the tailnet address too, or relay it with no proxy involved:
 
-    dragonctl forward --direct --allow-nonloopback 100.80.0.4:8850 127.0.0.1:8850
+    dragonctl forward --direct --allow-nonloopback 100.64.0.10:8850 127.0.0.1:8850
 
 The access policy still decides which devices may reach it.
 
