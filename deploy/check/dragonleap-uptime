@@ -6,7 +6,8 @@
   dragonleap-uptime status                    print the state
 
 Runs on the coordinator host, outside the home, and uses check.toml's `notify` and `[coordinator]`.
-DRAGONLEAP_UPTIME_DEVICES (default "home-pi hpelite thinkpad") names the machines.
+Name the machines in check.toml (`[uptime] devices = ["pi", "box"]`) or in DRAGONLEAP_UPTIME_DEVICES
+(space-separated, wins over the file). Times in messages use this host's time zone.
 """
 import datetime, fcntl, json, os, subprocess, sys, time, urllib.request
 
@@ -18,7 +19,6 @@ except ImportError:  # Python 3.10
 CONFIG = '~/.config/dragonleap/check.toml'
 STATE = '~/.local/state/dragonleap-check/uptime.json'
 DOWN_AFTER = 300
-SGT = datetime.timezone(datetime.timedelta(hours=8))
 
 
 def online(coordinator):
@@ -44,7 +44,7 @@ def send(notify, message):
 
 
 def clock(t):
-    return datetime.datetime.fromtimestamp(t, SGT).strftime('%a %H:%M')
+    return datetime.datetime.fromtimestamp(t).astimezone().strftime('%a %H:%M %Z')
 
 
 def step(devices, up, state, now, tell):
@@ -56,7 +56,7 @@ def step(devices, up, state, now, tell):
         if up.get(name):
             d = seen.get(name)
             if d and d['told']:
-                if not tell(f'{name} is back (was offline {round((now - d["since"]) / 60)} min, since {clock(d["since"])} SGT).'):
+                if not tell(f'{name} is back (was offline {round((now - d["since"]) / 60)} min, since {clock(d["since"])}).'):
                     continue
             seen.pop(name, None)
             continue
@@ -66,7 +66,7 @@ def step(devices, up, state, now, tell):
         # After a planned restart the machine gets the full 5 minutes from the end of the window.
         counted = max(d['since'], end) if d['since'] < end <= now else d['since']
         if now - counted >= DOWN_AFTER:
-            d['told'] = tell(f'{name} is offline since {clock(d["since"])} SGT.')
+            d['told'] = tell(f'{name} is offline since {clock(d["since"])}.')
 
 
 def main(argv):
@@ -90,7 +90,9 @@ def main(argv):
         elif argv == ['run']:
             with open(os.path.expanduser(CONFIG), 'rb') as f:
                 conf = tomllib.load(f)
-            devices = os.environ.get('DRAGONLEAP_UPTIME_DEVICES', 'home-pi hpelite thinkpad').split()
+            devices = os.environ.get('DRAGONLEAP_UPTIME_DEVICES', '').split() or conf.get('uptime', {}).get('devices', [])
+            if not devices:
+                sys.exit('no machines to watch: set [uptime] devices in check.toml or DRAGONLEAP_UPTIME_DEVICES')
             step(devices, online(conf['coordinator']), state, time.time(), lambda m: send(conf['notify'], m))
         else:
             sys.exit(__doc__)

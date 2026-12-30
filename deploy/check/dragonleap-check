@@ -220,7 +220,7 @@ def act(conf, rows, state, dry_run):
             state[name] = s
     if due:
         lines = [f'- {n}: {d}' + (' (restarted twice, no change)' if s['repairs'] else '') for n, d, s in due]
-        message = 'DragonNet needs you:\n' + '\n'.join(lines) + '\nDetails: run dragonleap-check'
+        message = 'DragonLeap needs you:\n' + '\n'.join(lines) + '\nDetails: run dragonleap-check'
         if dry_run:
             done.append('would send:\n' + message)
             sent = True

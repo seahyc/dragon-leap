@@ -3,5 +3,7 @@ build/
 .worktrees/
 __pycache__/
 ios/*.xcodeproj
-ios/27.2-27B52/
+ios/27.*/
 /tailnet/build/
+# Xcode build caches, named after the Xcode version
+ne/27.*/

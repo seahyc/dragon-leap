@@ -34,7 +34,7 @@ class Check(unittest.TestCase):
             tick(c, state)
         with open(f'{self.d}/repairs') as f:
             self.assertEqual(f.read(), 'r\nr\n')
-        self.assertEqual(sent(self.d).count('DragonNet needs you'), 1)
+        self.assertEqual(sent(self.d).count('DragonLeap needs you'), 1)
         self.assertIn('svc: exit 1 (restarted twice, no change)', sent(self.d))
         before = sent(self.d)
         open(f'{self.d}/up', 'w').close()
@@ -58,7 +58,7 @@ class Check(unittest.TestCase):
             elif os.path.exists(f'{self.d}/up'):
                 os.unlink(f'{self.d}/up')
             tick(c, state)
-        self.assertEqual(sent(self.d).count('DragonNet needs you'), 1)
+        self.assertEqual(sent(self.d).count('DragonLeap needs you'), 1)
 
     def test_one_root_cause_one_line_and_warn_and_away_are_quiet(self):
         c = conf(self.d, {'name': 'host', 'run': 'false'}, {'name': 'on-host', 'run': 'false', 'needs': ['host']},
@@ -87,7 +87,7 @@ class Check(unittest.TestCase):
         c['notify'] = conf(self.d)['notify']
         tick(c, state)
         tick(c, state)
-        self.assertEqual(sent(self.d).count('DragonNet needs you'), 1)
+        self.assertEqual(sent(self.d).count('DragonLeap needs you'), 1)
 
     def test_peer_rows_are_shown_but_not_reported_and_a_stopped_peer_is(self):
         last = f'{self.d}/last.json'
