@@ -1,0 +1,35 @@
+#!/bin/sh
+# Once a minute on a Wi-Fi machine: is the gateway reachable? If not, restart Wi-Fi, then reboot.
+# Reboots that do not help are spaced out (10, 30, 90, then 180 minutes), so a dead router
+# cannot make a reboot loop. No wall clock is used: the Pi has no battery clock.
+set -u
+IF=${WIFI_IF:-wlan0}
+WPA=${WIFI_UNIT:-netplan-wpa-$IF.service}
+RUN=${RUN_DIR:-/run/wifiwatch}      # failures in a row; a boot clears it
+STATE=${STATE_DIR:-/var/lib/wifiwatch}  # reboots since the gateway last answered
+mkdir -p "$RUN" "$STATE"
+
+read_count() { n=$(cat "$1" 2>/dev/null); case $n in ''|*[!0-9]*) n=0 ;; esac; echo "$n"; }
+
+gw=${GATEWAY:-$(ip -4 route show default dev "$IF" 2>/dev/null | awk '{print $3; exit}')}
+if ping -c 3 -W 3 -I "$IF" "${gw:-192.168.1.1}" >/dev/null 2>&1; then
+  [ "$(read_count "$RUN/fails")" -gt 0 ] && echo "gateway is back"
+  rm -f "$RUN/fails" "$STATE/reboots"
+  exit 0
+fi
+
+fails=$(($(read_count "$RUN/fails") + 1))
+echo "$fails" > "$RUN/fails"
+reboots=$(read_count "$STATE/reboots")
+case $reboots in 0) limit=10 ;; 1) limit=30 ;; 2) limit=90 ;; *) limit=180 ;; esac
+
+if [ "$fails" -ge "$limit" ]; then
+  echo "gateway unreachable for $fails checks: rebooting (reboot $((reboots + 1)) without recovery)"
+  echo $((reboots + 1)) > "$STATE/reboots"
+  sync
+  systemctl reboot
+elif [ $((fails % 3)) -eq 0 ]; then
+  echo "gateway unreachable for $fails checks: restarting Wi-Fi"
+  systemctl restart "$WPA"
+  networkctl reconfigure "$IF"
+fi
