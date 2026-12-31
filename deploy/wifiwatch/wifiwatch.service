@@ -1,0 +1,7 @@
+[Unit]
+Description=Reconnect Wi-Fi, or reboot, when the gateway is unreachable
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wifiwatch
+TimeoutStartSec=120
