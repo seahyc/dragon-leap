@@ -23,7 +23,7 @@ PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
 SHIPPED=(bin lib ne ':(exclude)ne/README.md' ':(exclude)ne/Tests' ':(exclude)ne/scripts')
 
 say() { echo "$(date '+%F %T') $*"; }
-notify() { command -v kaypoh >/dev/null && kaypoh post --source DragonLeap --title "$1" --message "$2" || true; }
+notify() { command -v kaypoh >/dev/null && kaypoh post --source dragonleap --title "$1" --message "$2" || true; }
 project() { sed -n "s/^ *$1: *\"\{0,1\}\([0-9.]*\)\"\{0,1\}.*/\1/p" "$CLONE/ne/project.yml" | head -1; }
 
 clone() {
@@ -45,6 +45,8 @@ plan() {
   fi
 }
 
+signed_in() { defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | grep -q '[Uu]sername\|identifier ='; }
+
 # The tunnel extension is replaced only when its build number grows: refuse to ship tunnel changes without that.
 tunnel_ok() {
   git -C "$CLONE" diff --quiet "$LAST" HEAD -- ne/Tunnel && return 0
@@ -61,6 +63,15 @@ run() {
   echo $$ > "$STATE/lock/pid"; trap 'rm -rf "$STATE/lock"' EXIT
   clone; plan
   [ -n "$NEXT" ] || return 0
+  # Export and notarization go through Xcode's Apple ID session. Without one, wait: say so once, count no try.
+  if ! signed_in; then
+    [ -e "$STATE/signed-out" ] && return 0
+    say "Xcode has no Apple ID signed in: $NEXT waits"
+    notify "DragonLeap $NEXT is waiting" "Sign in: Xcode > Settings > Apple Accounts. It then releases by itself."
+    : > "$STATE/signed-out"
+    return 0
+  fi
+  rm -f "$STATE/signed-out"
   local sha=$(git -C "$CLONE" rev-parse HEAD) tries=0
   [ "$(cut -d' ' -f1 "$STATE/failed" 2>/dev/null)" = "$sha" ] && tries=$(cut -d' ' -f2 "$STATE/failed")
   [ "$tries" -lt 3 ] || return 0   # three failures on one commit: wait for a new one (or rm "$STATE/failed")
@@ -108,7 +119,8 @@ main() {
     run) run ;;
     install) install ;;
     uninstall) launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true; rm -f "$PLIST" ;;
-    check) mkdir -p "$STATE"; clone; plan; echo "latest $LAST; next: ${NEXT:-nothing to release}" ;;
+    check) mkdir -p "$STATE"; clone; plan; echo "latest $LAST; next: ${NEXT:-nothing to release}"
+      signed_in || echo "Xcode has no Apple ID signed in: a release would wait" ;;
     *) sed -n '2,/^set /{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
   esac
 }
