@@ -83,6 +83,6 @@ Add `--json` to any of them. Reading the result of `dragonctl status --json`:
 Agents propose; the user decides. Nothing changes until they approve.
 
 - `dragonctl exit propose <peer> --why "..."`, `dragonctl routes propose <cidr> --why "..."`, `dragonctl acl propose FILE --why "..."` (`--by <you>` names the proposer). Put numbers in `--why`.
-- `dragonctl proposals` and `dragonctl acl proposals` list them. `dragonctl approve <id>` / `reject <id>` (ACL proposals: `--acl --reason ".."`) are the user's verbs: never run them yourself, and they are not in MCP.
+- `dragonctl proposals` and `dragonctl acl proposals` list them. `dragonctl approve <id>` / `reject <id>` (ACL proposals: `--acl --reason ".."`) are the user's decision, and they are not in MCP. Do not run them on your own: only after the owner has said yes to that specific change, shown to them, run the approval for that one change instead of handing them the command (any passkey or Touch ID tap stays theirs).
 
 MCP: `dragonctl mcp` serves `status`, `doctor`, `on`, `off`, `routes`, `route_rule`, `route_propose` and, for the tailnet, `tailnet_status`, `tailnet_doctor`, `tailnet_netmap`, `tailnet_ping`, `tailnet_devices`, `acl_get`, `derp_map` (read) and `exit_propose`, `routes_propose`, `acl_propose` (propose). There is no approve, revoke, apply, up or down tool.
